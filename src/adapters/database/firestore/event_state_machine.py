@@ -35,6 +35,22 @@ class EventProcessingStartResult:
     owner_token: str | None = None
 
 
+def _is_duplicate_create_error(exc: Exception) -> bool:
+    """Return True when a Firestore create conflict means the marker already exists."""
+    if isinstance(exc, AlreadyExists):
+        return True
+
+    status_code = getattr(exc, "code", None) or getattr(exc, "status_code", None) or getattr(exc, "status", None)
+    if status_code == 409:
+        return True
+
+    class_name = type(exc).__name__.lower()
+    if class_name in {"conflict", "alreadyexists"}:
+        return True
+
+    return "already exists" in str(exc).lower()
+
+
 def _lease_duration_seconds() -> int:
     settings = load_settings()
     return int(getattr(settings, "processing_lease_duration_seconds", PROCESSING_LEASE_SECONDS))
@@ -161,7 +177,7 @@ def start_normalized_event_processing(
     }
 
     try:
-        safe_execute(doc_ref.create, payload)
+        doc_ref.create(payload)
         return EventProcessingStartResult(
             decision=START_DECISION_STARTED,
             status=EVENT_STATE_PROCESSING,
@@ -169,7 +185,9 @@ def start_normalized_event_processing(
             attempt_count=1,
             owner_token=payload["processing_owner_token"],
         )
-    except AlreadyExists:
+    except Exception as exc:
+        if not _is_duplicate_create_error(exc):
+            raise
         snapshot = safe_execute(doc_ref.get)
 
     data = snapshot.to_dict() or {}

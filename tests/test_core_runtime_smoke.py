@@ -127,3 +127,24 @@ def test_pubsub_processing_error_marks_failed(monkeypatch):
     assert response.status_code == 500
     assert response.json()["error"] == "geo_processing_failed"
     assert failed["called"] is True
+
+
+def test_pubsub_duplicate_in_progress_returns_200(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr("src.entrypoints.pubsub_routes.verify_pubsub_oidc_jwt", lambda *_args, **_kwargs: True)
+
+    async def _process(*_args, **_kwargs):
+        return type("Outcome", (), {"kind": "already_processing", "pipeline_status": "partial"})()
+
+    monkeypatch.setattr("src.entrypoints.pubsub_routes.process_pubsub_normalized_event", _process)
+
+    response = client.post(
+        "/pubsub",
+        json=_pubsub_request_payload(
+            {"channel": "telegram", "source_identity": "1", "event_identity": "1", "conversation_identity": "1", "text": "Carrara"}
+        ),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "already_processing"
+    assert response.json()["pipeline_status"] == "success"

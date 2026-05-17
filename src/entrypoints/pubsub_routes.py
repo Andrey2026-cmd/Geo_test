@@ -50,7 +50,7 @@ async def pubsub_push(request: Request) -> JSONResponse:
         return JSONResponse(status_code=200, content={"status": "duplicate_skipped", "pipeline_status": "success"})
     if outcome.kind == "already_processing":
         logger.warning("PUBSUB_ALREADY_PROCESSING", extra={"status": "partial", "task": "dialog_reply"})
-        return JSONResponse(status_code=409, content={"status": "already_processing", "pipeline_status": "partial"})
+        return JSONResponse(status_code=200, content={"status": "already_processing", "pipeline_status": "success"})
     if outcome.kind == "processing_failed":
         return JSONResponse(status_code=500, content={"error": "geo_processing_failed", "pipeline_status": "failed"})
 

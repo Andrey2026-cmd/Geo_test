@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import re
 from ipaddress import ip_address
 from typing import Optional, Sequence
 
@@ -158,4 +159,6 @@ def normalize_idempotency_key_parts(channel: object, event_identity: object) -> 
     if "none" in (normalized_channel.lower(), normalized_event_identity.lower()):
         raise ValueError("Idempotency key must not contain None")
 
+    # Firestore document IDs must stay path-safe for one-document-per-event semantics.
+    normalized_event_identity = re.sub(r"[\\/]+", "_", normalized_event_identity)
     return normalized_channel, normalized_event_identity
