@@ -1,8 +1,13 @@
 """Composition root helpers for GeoProperty runtime service wiring."""
 from __future__ import annotations
 
+from src.adapters.database.firestore.firestore_client_factory import get_firestore_client
+from src.adapters.messaging.telegram.telegram_messaging_adapter import TelegramMessagingAdapter
+from src.adapters.persistence.firestore import FirestoreTaskStateRepository
+from src.adapters.persistence.inmemory import InMemoryTaskStateRepository
 from src.services.geo_processing.ingress_orchestrator import GeoIngressOrchestrator
 from src.services.rate_limit import create_rate_limiter
+from src.services.runtime.system_clock import SystemClock
 
 _CONTAINER_ATTR = "_runtime_container"
 
@@ -15,6 +20,9 @@ class RuntimeContainer:
         self._geo_ingress_orchestrator: GeoIngressOrchestrator | None = None
         self._ingress_rate_limiter = None
         self._ingress_global_rate_limiter = None
+        self._messaging_channel = None
+        self._task_repository = None
+        self._clock = None
 
     def _is_test_environment(self) -> bool:
         return str(getattr(self.settings, "environment", "")).strip().lower() == "test"
@@ -22,8 +30,35 @@ class RuntimeContainer:
     def get_geo_ingress_orchestrator(self) -> GeoIngressOrchestrator:
         """Return the active Geo-AI ingress orchestrator."""
         if self._geo_ingress_orchestrator is None:
-            self._geo_ingress_orchestrator = GeoIngressOrchestrator(settings=self.settings)
+            self._geo_ingress_orchestrator = GeoIngressOrchestrator(
+                settings=self.settings,
+                messaging_channel=self.get_messaging_channel(),
+                task_repository=self.get_task_repository(),
+                clock=self.get_clock(),
+            )
         return self._geo_ingress_orchestrator
+
+    def get_messaging_channel(self):
+        """Return the outbound Telegram messaging adapter."""
+        if self._messaging_channel is None:
+            self._messaging_channel = TelegramMessagingAdapter()
+        return self._messaging_channel
+
+    def get_task_repository(self):
+        """Return the operational task state repository."""
+        if self._task_repository is not None:
+            return self._task_repository
+        if self._is_test_environment() or get_firestore_client() is None:
+            self._task_repository = InMemoryTaskStateRepository()
+        else:
+            self._task_repository = FirestoreTaskStateRepository()
+        return self._task_repository
+
+    def get_clock(self):
+        """Return the runtime clock adapter."""
+        if self._clock is None:
+            self._clock = SystemClock()
+        return self._clock
 
     def get_ingress_rate_limiter(self):
         """Return the per-source ingress limiter."""

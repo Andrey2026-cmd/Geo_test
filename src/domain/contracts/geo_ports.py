@@ -89,6 +89,9 @@ class TaskStateRepositoryPort(Protocol):
     async def get_job(self, job_id: str) -> ProcessingJob | None:
         """Load task state by ID."""
 
+    async def find_latest_job_for_chat(self, chat_id: str) -> ProcessingJob | None:
+        """Load the most recently updated job for a chat."""
+
 
 class IdempotencyPort(Protocol):
     """Idempotency guard boundary."""

@@ -210,3 +210,134 @@ Commands run:
 ### Next recommended step
 
 Stop before live integration and perform manual secret preparation: rotate Telegram token, create required Google Cloud Secret Manager entries, and provide non-secret config IDs through environment variables. After that, continue Quork 1 with Telegram webhook wiring and official region resolver implementation.
+
+## 2026-05-18 - Quork 1 infrastructure baseline fixed in project documents
+
+### Step name
+
+Recorded the current GCP, Secret Manager, Firestore, Pub/Sub, Vertex, Google Sheets, and Google Drive baseline.
+
+### Summary
+
+The infrastructure baseline is now fixed in the project documentation based on the already completed manual setup work. The project currently uses:
+
+- GCP project `geoproperty-001`.
+- local `gcloud` config `geoproperty`.
+- active account `admin@aisoulfabrica.com`.
+- Cloud Run target region `europe-west1`.
+- Firestore Native in `europe-west1`.
+- Pub/Sub topic `geo-property-tasks` and subscription `geo-property-tasks-sub`.
+- runtime service account `geoproperty-runtime@geoproperty-001.iam.gserviceaccount.com`.
+- Secret Manager secrets `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, and `STATUS_ENDPOINT_TOKEN`.
+- Google Sheet and Google Drive folder IDs already assigned in local environment.
+- Vertex runtime configured for `global` with `gemini-3.1-flash-lite` and `gemini-3.1-pro-preview`.
+- QLD ArcGIS and imagery endpoints fixed in local configuration.
+
+This baseline was also reflected in the development roadmap so the next implementation steps start from the actual live infrastructure instead of placeholders that were correct only before the manual setup.
+
+### Source documents or requirements used
+
+- User-provided infrastructure baseline dated 2026-05-18.
+- `docs/PROJECT_DEVELOPMENT_PLAN.md`.
+- `AGENTS.md`.
+
+### Architecture decision notes
+
+- Secret Manager remains limited to real secrets only: Telegram bot token, Telegram webhook secret, and status endpoint token.
+- Google Sheets ID, Google Drive folder ID, Pub/Sub names, Vertex model names, ArcGIS URLs, and layer IDs remain environment configuration, not secrets.
+- Firestore is confirmed as the operational state store and is no longer a pending architectural decision.
+- The remaining integration placeholder is `PUBSUB_PUSH_AUDIENCE`, because the Cloud Run URL will only exist after deploy.
+
+### Changed files
+
+- `docs/PROJECT_WORK_REPORT.md`.
+- `docs/PROJECT_DEVELOPMENT_PLAN.md`.
+
+### Verification status
+
+Commands run:
+
+- `python -m compileall src` passed.
+- `pytest -q` passed: 55 passed.
+- `python scripts/check_architecture.py` passed.
+
+### Risks and blockers
+
+- `PUBSUB_PUSH_AUDIENCE` is still a placeholder until the first Cloud Run deploy returns the service URL.
+- Secret values remain outside the repository by design and must continue to be sourced through Secret Manager in runtime environments.
+- The infrastructure baseline is ready, but Telegram webhook wiring and official region resolver implementation are still pending application work.
+
+### Next recommended step
+
+Continue Quork 1 application implementation on top of the fixed infrastructure baseline: Telegram webhook deployment wiring, official region resolver adapter, and Firestore-backed task state for the first real end-to-end Telegram test.
+
+## 2026-05-18 - Quork 1 application baseline: command flow and Firestore task state
+
+### Step name
+
+Implemented the first live application control loop on top of the prepared infrastructure baseline.
+
+### Summary
+
+The Geo-AI runtime now performs backend-owned Telegram command handling inside the Pub/Sub processing path instead of only accepting messages as a shell.
+
+New baseline behavior:
+
+- `/start` sends an onboarding response.
+- `/help` sends supported commands.
+- `/new_task <suburb>` creates a `ProcessingJob` with status `queued`.
+- plain text like `Carrara` is treated as an implicit new task request.
+- `/status` returns the latest stored task for the current chat.
+- `/result` returns the current result state of the latest task.
+
+Operational task state now has a concrete repository layer:
+
+- Firestore-backed repository for real runtime.
+- in-memory repository for tests and local fallback when Firestore is unavailable.
+
+This is still Quork 1 foundation work. The system now has a real control loop, but not yet the official region resolver, parcel fetching, fragment planning, or vision pipeline.
+
+### Source documents or requirements used
+
+- `docs/PROJECT_DEVELOPMENT_PLAN.md`.
+- User instruction to continue implementation.
+- Infrastructure baseline fixed on 2026-05-18.
+
+### Architecture decision notes
+
+- Command parsing was moved into `use_cases/geo_intake` so Telegram text routing does not become embedded inside the orchestrator.
+- Telegram-visible response formatting was separated into `use_cases/task_status` to keep the orchestrator from becoming a formatting hub.
+- Firestore task state is backend-owned operational persistence, not customer-facing reporting storage.
+- The runtime container now decides between Firestore and in-memory task state repositories based on environment/runtime availability.
+
+### Changed files
+
+- `src/services/geo_processing/ingress_orchestrator.py`.
+- `src/entrypoints/runtime_dependencies.py`.
+- `src/domain/contracts/geo_ports.py`.
+- `src/adapters/messaging/telegram/telegram_messaging_adapter.py`.
+- `src/adapters/persistence/firestore/task_state_repository.py`.
+- `src/adapters/persistence/inmemory/task_state_repository.py`.
+- `src/services/runtime/system_clock.py`.
+- `src/use_cases/geo_intake/telegram_command_parser.py`.
+- `src/use_cases/task_status/telegram_status_messages.py`.
+- `docs/CLOUD_RUN_DEPLOYMENT.md`.
+- test files for command parsing and ingress orchestration.
+
+### Verification status
+
+Commands run:
+
+- `python -m compileall src`
+- `pytest -q`
+- `python scripts/check_architecture.py`
+
+### Risks and blockers
+
+- Real Telegram and Pub/Sub live validation still requires the first Cloud Run deployment.
+- `PUBSUB_PUSH_AUDIENCE` still depends on the final Cloud Run URL.
+- Task state is real, but official region resolution and downstream Geo-AI execution are still pending.
+
+### Next recommended step
+
+Deploy Cloud Run, bind the final `PUBSUB_PUSH_AUDIENCE`, register the Telegram webhook, and run the first real Telegram command test against the deployed runtime. After that, implement official region resolver and confirmation flow.

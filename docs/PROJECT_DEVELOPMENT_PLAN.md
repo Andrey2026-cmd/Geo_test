@@ -5,39 +5,79 @@
 ### Google Cloud project
 
 - Project ID: `geoproperty-001`.
+- Local `gcloud` config: `geoproperty`.
+- Active Google account: `admin@aisoulfabrica.com`.
 - Required runtime: Cloud Run.
 - Required async layer: Pub/Sub.
 - Required secrets layer: Secret Manager.
 - Required AI layer: Vertex AI / Gemini Vision.
 - Required service account: Cloud Run runtime service account with least-privilege IAM.
+- Current Cloud Run target region: `europe-west1`.
+- ADC quota project: `geoproperty-001`.
+
+Current runtime service account:
+
+- `geoproperty-runtime@geoproperty-001.iam.gserviceaccount.com`.
+
+Current runtime IAM roles:
+
+- `roles/aiplatform.user`.
+- `roles/datastore.user`.
+- `roles/logging.logWriter`.
+- `roles/pubsub.publisher`.
+- `roles/pubsub.subscriber`.
+- `roles/secretmanager.secretAccessor`.
 
 Required Google APIs:
 
 - Cloud Run API.
-- Cloud Build API.
-- Artifact Registry API.
+- Cloud Resource Manager API.
 - Secret Manager API.
 - Pub/Sub API.
 - Vertex AI API.
 - Google Sheets API.
 - Google Drive API.
-- IAM Credentials API, if OIDC-protected Pub/Sub/internal routes are used.
+- Firestore API.
+- IAM API.
+- Logging API.
+
+Enabled APIs in the current baseline:
+
+- `cloudresourcemanager`.
+- `secretmanager`.
+- `run`.
+- `logging`.
+- `sheets`.
+- `drive`.
+- `aiplatform`.
+- `pubsub`.
+- `firestore`.
+- `iam`.
 
 ### Secrets required in Secret Manager
 
 - `TELEGRAM_BOT_TOKEN`.
 - `TELEGRAM_WEBHOOK_SECRET`.
+- `STATUS_ENDPOINT_TOKEN`.
+
+Current Secret Manager status:
+
+- `TELEGRAM_BOT_TOKEN`: version 1 enabled.
+- `TELEGRAM_WEBHOOK_SECRET`: version 1 enabled.
+- `STATUS_ENDPOINT_TOKEN`: version 1 enabled.
+
+These values are configuration, not secrets, and should remain in `.env` or deployment env vars:
+
 - `GOOGLE_SHEETS_SPREADSHEET_ID`.
 - `GOOGLE_DRIVE_OUTPUT_FOLDER_ID`.
-- `VERTEX_PROJECT_ID`.
+- `VERTEX_PROJECT`.
 - `VERTEX_LOCATION`.
 - `VERTEX_TEXT_MODEL`.
 - `VERTEX_VISION_MODEL`.
-- `PUBSUB_TOPIC_GEO_TASKS`.
-- `PUBSUB_SUBSCRIPTION_GEO_TASKS`.
-- `CLOUD_RUN_BASE_URL`.
-- `INTERNAL_TASK_AUTH_AUDIENCE`.
-- `INTERNAL_TASK_SERVICE_ACCOUNT_EMAIL`.
+- `PUBSUB_TOPIC_NAME`.
+- `PUBSUB_SUBSCRIPTION_ID`.
+- `PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL`.
+- `PUBSUB_PUSH_AUDIENCE`.
 - `QLD_ARCGIS_BASE_URL`.
 - `QLD_REGION_LAYER_ID`.
 - `QLD_PARCEL_LAYER_ID`.
@@ -45,7 +85,7 @@ Required Google APIs:
 
 ### Immediate security cleanup
 
-- `docs/secret.txt` currently contains live project and Telegram credential data. The token must be rotated, moved into Secret Manager, and removed from repository files.
+- Telegram secrets have been moved into Secret Manager.
 - `.env` must not be treated as a source of truth for production secrets.
 - `.env.example` should contain only placeholder names, never real IDs or tokens.
 
@@ -73,7 +113,13 @@ Inside it, system-created per-run folders:
 
 ### Firestore decision
 
-Firestore is needed for production-grade task state, idempotency, retry state, and Telegram conversation state.
+Firestore is confirmed and already provisioned for production-grade task state, idempotency, retry state, and Telegram conversation state.
+
+Current Firestore baseline:
+
+- Database: `(default)`.
+- Location: `europe-west1`.
+- Mode: `FIRESTORE_NATIVE`.
 
 Google Sheets and Google Drive are not enough as the only persistence layer:
 
@@ -89,7 +135,41 @@ Decision:
 - Use Google Drive as object storage.
 - Do not use Firestore for final customer reports unless needed for backend recovery references.
 
-If Firestore is rejected, the fallback is hidden Google Sheets tabs for task state and idempotency. That fallback is not enterprise-grade because concurrent updates, retries, and partial failures become fragile.
+### Current infrastructure baseline
+
+Provisioned resources:
+
+- Pub/Sub topic: `geo-property-tasks`.
+- Pub/Sub subscription: `geo-property-tasks-sub`.
+- Google Sheet ID: `170r4cvvKj_8tzmEmc5-Lgo8iHWw-cWUIwWXLTR2YrHU`.
+- Google Drive output folder ID: `1s6GG8jD80MdX-4uDvrNAI2ee68BMjjqi`.
+- `ADMIN_CHAT_IDS`: `5860759471`.
+
+Current Vertex configuration:
+
+- `LLM_MODEL=gemini-3.1-flash-lite`.
+- `VERTEX_LOCATION=global`.
+- `VERTEX_TEXT_MODEL=gemini-3.1-flash-lite`.
+- `VERTEX_VISION_MODEL=gemini-3.1-pro-preview`.
+
+Current QLD ArcGIS configuration:
+
+- `QLD_ARCGIS_BASE_URL=https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer`.
+- `QLD_REGION_LAYER_ID=19`.
+- `QLD_PARCEL_LAYER_ID=4`.
+- `QLD_IMAGERY_EXPORT_URL=https://spatial-img.information.qld.gov.au/arcgis/rest/services/Basemaps/LatestStateProgram_AllUsers/ImageServer/exportImage`.
+
+Current placeholders still expected:
+
+- `TELEGRAM_BOT_TOKEN=replace-with-secret-manager-value`.
+- `PUBSUB_PUSH_AUDIENCE=https://your-cloud-run-url/pubsub`.
+
+Current verification baseline:
+
+- `python -m compileall src` passed.
+- `pytest -q` passed: 55 passed.
+- `python scripts/check_architecture.py` passed.
+- Clean baseline pushed to GitHub: `https://github.com/FudoROK/GeoProperty`, branch `main`.
 
 ## 1. Architectural correction before development
 
@@ -351,6 +431,11 @@ Deliverables:
 - Secret Manager mapping documentation.
 - Settings tests.
 
+Current status:
+
+- Completed for the current baseline.
+- Remaining follow-up is deployment-time wiring of Cloud Run env vars and Secret Manager bindings.
+
 ### Step 4. Telegram command channel
 
 What changes:
@@ -388,6 +473,13 @@ Deliverables:
 - Webhook secret validation.
 - Basic status/result replies.
 - Integration tests with fake messaging adapter.
+
+Current status:
+
+- Webhook foundation exists in code.
+- Backend command routing now exists for `/start`, `/help`, `/new_task`, `/status`, and `/result`.
+- Firestore-backed task creation/status lookup is implemented behind the runtime container.
+- Live webhook connection is pending the first Cloud Run deploy and the final `PUBSUB_PUSH_AUDIENCE` value.
 
 ### Step 5. Geo intake agent
 
@@ -530,6 +622,12 @@ Deliverables:
 - Task state transitions.
 - Idempotent dry-run processing.
 - Telegram `/status` shows current task state.
+
+Current status:
+
+- Topic and subscription are already provisioned.
+- Application-side task state baseline is implemented.
+- Full continuation logic for official region resolution and downstream stages still needs to be implemented on top of the provisioned infrastructure.
 
 ### Quork 1 acceptance criteria
 
@@ -971,29 +1069,30 @@ Deliverables:
 
 ## 6. Implementation order summary
 
-1. Rotate leaked Telegram token and move secrets to Secret Manager.
-2. Clean assistant core from memory/CRM/lead/dialog-specific runtime.
-3. Preserve only neutral infrastructure: FastAPI, Telegram webhook, Pub/Sub, settings, LLM provider abstraction, logging/security foundations.
-4. Add Geo-AI domain models and ports.
-5. Build settings and dependency container.
-6. Connect Telegram in quork 1.
-7. Implement `geo_intake_agent`.
-8. Implement official region resolver.
-9. Implement parcel fetching.
-10. Implement parcel-aware fragment planner.
-11. Implement Firestore task state and idempotency.
-12. Implement Pub/Sub async task execution.
-13. Implement imagery provider.
-14. Implement `geo_vision_analysis_agent`.
-15. Implement scoring settings from Google Sheets.
-16. Implement backend scoring/confidence/status.
-17. Implement annotation.
-18. Implement Google Drive output storage.
-19. Implement Google Sheets parcel-level export.
-20. Complete Telegram management and notifications.
-21. Harden errors, retries, logs, and partial success.
-22. Run full verification and self-review.
-23. Prepare deployment and customer handoff.
+1. Clean assistant core from memory/CRM/lead/dialog-specific runtime.
+2. Preserve only neutral infrastructure: FastAPI, Telegram webhook, Pub/Sub, settings, LLM provider abstraction, logging/security foundations.
+3. Add Geo-AI domain models and ports.
+4. Build settings and dependency container.
+5. Provision and document infrastructure baseline: GCP project, Firestore, Pub/Sub, Secret Manager, Sheets, Drive, Vertex, QLD ArcGIS.
+6. Deploy Cloud Run to obtain the final service URL and set `PUBSUB_PUSH_AUDIENCE`.
+7. Connect Telegram in quork 1.
+8. Implement `geo_intake_agent`.
+9. Implement official region resolver.
+10. Implement parcel fetching.
+11. Implement parcel-aware fragment planner.
+12. Implement Firestore task state and idempotency.
+13. Implement Pub/Sub async task execution.
+14. Implement imagery provider.
+15. Implement `geo_vision_analysis_agent`.
+16. Implement scoring settings from Google Sheets.
+17. Implement backend scoring/confidence/status.
+18. Implement annotation.
+19. Implement Google Drive output storage.
+20. Implement Google Sheets parcel-level export.
+21. Complete Telegram management and notifications.
+22. Harden errors, retries, logs, and partial success.
+23. Run full verification and self-review.
+24. Prepare deployment and customer handoff.
 
 ## 7. Definition of done
 
