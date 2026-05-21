@@ -4,24 +4,50 @@ from __future__ import annotations
 from typing import Protocol
 
 from src.domain.annotation import AnnotationObject
-from src.domain.geo import CadastralParcel, MapFragment, OfficialRegion, RegionCandidate
+from src.domain.geo import (
+    CadastralParcel,
+    ChunkPuzzlePlanningResult,
+    GeoIntakeInterpretation,
+    MapFragment,
+    OfficialRegion,
+    ParcelLookupMatch,
+    RegionChunkMap,
+    RegionChunkPlanningResult,
+    SpatialPlanningParcelCatalogEntry,
+    SpatialPlanningValidationError,
+)
 from src.domain.imagery import ImageryFrame, ImageryRequest, VisionFinding
-from src.domain.jobs import ProcessingJob, ResultRow
+from src.domain.jobs import (
+    ChunkReviewRow,
+    FragmentReviewRow,
+    ParcelReviewRow,
+    ProcessingJob,
+    ResultRow,
+    Stage1CandidateRow,
+    Stage2ReviewRow,
+)
 from src.domain.scoring import ScoringConfig
+from src.domain.vision_config import VisionPromptConfig
 
 
 class MessagingChannelPort(Protocol):
     """Outbound messaging channel."""
 
-    async def send_message(self, chat_id: str, text: str) -> None:
+    async def send_message(
+        self,
+        chat_id: str,
+        text: str,
+        *,
+        reply_markup: dict[str, object] | None = None,
+    ) -> None:
         """Send a message to a user-visible channel."""
 
 
 class GeoIntakeAgentPort(Protocol):
     """Text interpretation agent boundary."""
 
-    async def interpret(self, raw_text: str) -> list[RegionCandidate]:
-        """Return candidate regions from raw user text."""
+    async def interpret(self, raw_text: str) -> GeoIntakeInterpretation:
+        """Return a structured backend intent from raw user text."""
 
 
 class RegionResolverPort(Protocol):
@@ -37,6 +63,12 @@ class ParcelProviderPort(Protocol):
     async def fetch_parcels(self, region: OfficialRegion) -> list[CadastralParcel]:
         """Fetch parcels inside an official region boundary."""
 
+    async def lookup_parcels(self, query: str) -> list[ParcelLookupMatch]:
+        """Find cadastral parcels globally by parcel id, lot/plan, or address query."""
+
+    async def get_parcel_by_id(self, parcel_id: str) -> ParcelLookupMatch | None:
+        """Load one parcel globally by its provider-specific parcel id."""
+
 
 class ImageryProviderPort(Protocol):
     """Imagery provider boundary."""
@@ -48,8 +80,51 @@ class ImageryProviderPort(Protocol):
 class VisionAnalyzerPort(Protocol):
     """Vision analysis agent boundary."""
 
-    async def analyze(self, frame: ImageryFrame, fragment: MapFragment) -> list[VisionFinding]:
+    async def analyze(
+        self,
+        frame: ImageryFrame,
+        fragment: MapFragment,
+        *,
+        analysis_stage: str,
+    ) -> list[VisionFinding]:
         """Analyze one image fragment and return parcel-level findings."""
+
+
+class GeoSpatialPlanningAgentPort(Protocol):
+    """Spatial planning agent boundary for chunk and puzzle grouping."""
+
+    async def plan_region_chunks(
+        self,
+        *,
+        image_bytes: bytes,
+        image_mime_type: str,
+        region_id: str,
+        region_name: str,
+        parcel_catalog: list[SpatialPlanningParcelCatalogEntry],
+        constraints: dict[str, object],
+        validation_errors: list[SpatialPlanningValidationError] | None = None,
+    ) -> RegionChunkPlanningResult:
+        """Group region parcels into backend-validatable client chunks."""
+
+    async def plan_chunk_puzzle_fragments(
+        self,
+        *,
+        image_bytes: bytes,
+        image_mime_type: str,
+        chunk_id: str,
+        region_name: str,
+        parcel_catalog: list[SpatialPlanningParcelCatalogEntry],
+        constraints: dict[str, object],
+        validation_errors: list[SpatialPlanningValidationError] | None = None,
+    ) -> ChunkPuzzlePlanningResult:
+        """Group selected chunk parcels into backend-validatable Stage 1 puzzle fragments."""
+
+
+class VisionPromptConfigProviderPort(Protocol):
+    """Read-only provider for customer-editable vision prompt config."""
+
+    async def load_config(self) -> VisionPromptConfig:
+        """Load the validated vision prompt configuration."""
 
 
 class ScoringSettingsProviderPort(Protocol):
@@ -79,6 +154,38 @@ class ResultExporterPort(Protocol):
     async def export_rows(self, rows: list[ResultRow]) -> None:
         """Export parcel-level rows."""
 
+    async def export_stage1_candidates(self, rows: list[Stage1CandidateRow]) -> None:
+        """Export Stage 1 shortlisted candidate rows."""
+
+    async def export_stage2_reviews(self, rows: list[Stage2ReviewRow]) -> None:
+        """Export Stage 2 detailed review rows."""
+
+    async def append_or_update_chunk_review_rows(self, rows: list[ChunkReviewRow]) -> None:
+        """Export whole-chunk fragment review rows."""
+
+    async def append_or_update_fragment_review_rows(self, rows: list[FragmentReviewRow]) -> None:
+        """Export direct AI-fragment review rows."""
+
+    async def append_or_update_parcel_review_rows(self, rows: list[ParcelReviewRow]) -> None:
+        """Export direct parcel review rows."""
+
+
+class ResultExportSettingsProviderPort(Protocol):
+    """Read-only provider for customer-editable result export settings."""
+
+    async def load_language(self) -> str:
+        """Load the active result export language code."""
+
+
+class RegionChunkMapRepositoryPort(Protocol):
+    """Persistent storage boundary for backend-owned region chunk maps."""
+
+    async def save_chunk_map(self, chunk_map: RegionChunkMap) -> None:
+        """Persist the canonical chunk map for one official region."""
+
+    async def get_chunk_map(self, region_id: str) -> RegionChunkMap | None:
+        """Load the canonical chunk map by official region id."""
+
 
 class TaskStateRepositoryPort(Protocol):
     """Operational task state repository boundary."""
@@ -91,6 +198,18 @@ class TaskStateRepositoryPort(Protocol):
 
     async def find_latest_job_for_chat(self, chat_id: str) -> ProcessingJob | None:
         """Load the most recently updated job for a chat."""
+
+
+class ChunkMapRendererPort(Protocol):
+    """Renderer boundary for customer-visible numbered chunk map images."""
+
+    async def render(
+        self,
+        chunk_map: RegionChunkMap,
+        frame: ImageryFrame,
+        parcels_by_id: dict[str, CadastralParcel],
+    ) -> bytes:
+        """Render the chunk map into a shareable image artifact."""
 
 
 class IdempotencyPort(Protocol):

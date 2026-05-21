@@ -4,14 +4,16 @@ import logging
 import time
 from typing import Any
 
-from ..settings import load_settings
-from .core.result import LLMResult as CoreLLMResult
 from .llm_base_contracts import LLMMeta, LLMResult, TaskName
 from .llm_task_registry import get_task_implementation, validate_task_registry
-from .provider_routing import ProviderRoutingDecision, select_provider_path
+from .llm_service_support import (
+    build_provider_error_result,
+    build_routing_error_result,
+    build_runtime_config,
+    build_stub_result,
+    resolve_task_provider,
+)
 from .providers.base import LLMProvider
-from .providers.gemini_structured_provider import GeminiStructuredProvider
-from .providers.registry import get_provider
 from .tasks.helpers.task_request_builder import ProviderRequestParts, provider_parts_to_core_request
 
 logger = logging.getLogger(__name__)
@@ -28,10 +30,11 @@ class LLMService:
         model: str | None = None,
         settings=None,
     ) -> None:
-        self.settings = settings or load_settings()
-        self.mode = (mode or self.settings.llm_gateway_mode or "stub").strip().lower()
-        self.model = model or self.settings.llm_model
-        self.provider = provider or get_provider(self.settings)
+        runtime_config = build_runtime_config(settings=settings, mode=mode, model=model, provider=provider)
+        self.settings = runtime_config.settings
+        self.mode = runtime_config.mode
+        self.model = runtime_config.model
+        self.provider = runtime_config.provider
         self._structured_runtime_provider: LLMProvider | None = None
         validate_task_registry()
 
@@ -50,7 +53,7 @@ class LLMService:
             selected_provider, routing = self._select_provider_for_task(task)
         except Exception as exc:  # noqa: BLE001
             logger.exception("LLM_PROVIDER_SELECTION_FAILED", extra={"task": task, "trace_id": llm_meta.trace_id})
-            return self._controlled_routing_error(task=task, reason=str(exc))
+            return build_routing_error_result(task=task, reason=str(exc))
 
         provider_parts: ProviderRequestParts = task_module.build_provider_request(prepared_payload, llm_meta)
         provider_name = getattr(selected_provider, "provider_name", "unknown")
@@ -85,31 +88,18 @@ class LLMService:
             return LLMResult(task=task, ok=True, data=data, provider_metadata=provider_result.provider_metadata or None)
         except Exception as exc:  # noqa: BLE001
             logger.exception("LLM_TASK_FAILED", extra={"task": task, "provider": provider_name, "status": "failed"})
-            return self._error_result(task, provider_result, str(exc))
+            return build_provider_error_result(task, provider_result, str(exc))
 
     @staticmethod
     def _stub_result(task: TaskName) -> LLMResult:
-        return LLMResult(task=task, ok=False, error={"kind": "NON_LIVE", "message": "non_live_mode"})
+        return build_stub_result(task)
 
-    @staticmethod
-    def _controlled_routing_error(*, task: TaskName, reason: str) -> LLMResult:
-        return LLMResult(
+    def _select_provider_for_task(self, task: TaskName):
+        selected_provider, routing, structured_provider = resolve_task_provider(
             task=task,
-            ok=False,
-            error={"kind": "ROUTING_ERROR", "message": f"structured_provider_unavailable: {reason}"},
+            default_provider=self.provider,
+            structured_runtime_provider=self._structured_runtime_provider,
+            settings=self.settings,
         )
-
-    @staticmethod
-    def _error_result(task: TaskName, provider_result: CoreLLMResult, fallback_message: str) -> LLMResult:
-        kind = provider_result.error.type if provider_result.error else "UNKNOWN"
-        message = provider_result.error.message_redacted if provider_result.error else fallback_message
-        return LLMResult(task=task, ok=False, error={"kind": kind, "message": message})
-
-    def _select_provider_for_task(self, task: TaskName) -> tuple[LLMProvider, ProviderRoutingDecision]:
-        routing = select_provider_path(task)
-        if not routing.structured_provider_used:
-            return self.provider, routing
-
-        if self._structured_runtime_provider is None:
-            self._structured_runtime_provider = GeminiStructuredProvider(settings=self.settings)
-        return self._structured_runtime_provider, routing
+        self._structured_runtime_provider = structured_provider
+        return selected_provider, routing

@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 from .llm_base_contracts import TaskName
 
-_GEO_STRUCTURED_TASKS: frozenset[TaskName] = frozenset({"geo_intake_task", "geo_vision_analysis_task"})
+_GEO_STRUCTURED_TASKS: frozenset[TaskName] = frozenset(
+    {"geo_intake_task", "geo_spatial_planning_task", "geo_vision_analysis_task"}
+)
 
 
 @dataclass(frozen=True)

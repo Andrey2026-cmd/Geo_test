@@ -5,6 +5,7 @@ from typing import Any, Literal, Optional
 
 TaskName = Literal[
     "geo_intake_task",
+    "geo_spatial_planning_task",
     "geo_vision_analysis_task",
 ]
 

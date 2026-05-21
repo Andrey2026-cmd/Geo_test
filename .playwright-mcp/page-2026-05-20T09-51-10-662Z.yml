@@ -1,0 +1,51 @@
+- generic [ref=e1]:
+  - generic [ref=e3]:
+    - generic [ref=e4]:
+      - progressbar [ref=e6]
+      - main [ref=e14]:
+        - generic [ref=e15]:
+          - generic [ref=e17]:
+            - generic [ref=e18]:
+              - img [ref=e20]
+              - generic [ref=e25]: Вход через аккаунт Google
+            - img "Google Auth Library" [ref=e26]
+          - generic [ref=e27]:
+            - heading "Вход" [level=1] [ref=e28]
+            - generic [ref=e30]:
+              - text: Переход в приложение "
+              - button "Google Auth Library" [ref=e31] [cursor=pointer]
+              - text: "\""
+        - generic [ref=e34]:
+          - generic [ref=e39]:
+            - generic [ref=e44]:
+              - textbox "Телефон или адрес эл. почты" [active] [ref=e45]
+              - generic: Телефон или адрес эл. почты
+            - button "Забыли адрес электронной почты?" [ref=e49] [cursor=pointer]
+          - generic [ref=e52]:
+            - text: Прежде чем начать работу с приложением "Google Auth Library", вы можете ознакомиться с его
+            - link "политикой конфиденциальности" [ref=e53] [cursor=pointer]:
+              - /url: https://cloud.google.com/terms/cloud-privacy-notice
+            - text: и
+            - link "условиями использования" [ref=e54] [cursor=pointer]:
+              - /url: https://cloud.google.com/terms
+            - text: .
+        - button "Далее" [ref=e60]:
+          - generic [ref=e63]: Далее
+    - contentinfo [ref=e67]:
+      - combobox "Изменение языковых настроек Русский" [ref=e71] [cursor=pointer]:
+        - generic:
+          - generic: Русский
+        - generic:
+          - img
+      - list [ref=e73]:
+        - listitem [ref=e74]:
+          - link "Справка" [ref=e75] [cursor=pointer]:
+            - /url: https://support.google.com/accounts?hl=ru&p=account_iph
+        - listitem [ref=e76]:
+          - link "Конфиденциальность" [ref=e77] [cursor=pointer]:
+            - /url: https://accounts.google.com/TOS?loc=KZ&hl=ru&privacy=true
+        - listitem [ref=e78]:
+          - link "Условия" [ref=e79] [cursor=pointer]:
+            - /url: https://accounts.google.com/TOS?loc=KZ&hl=ru
+  - iframe [ref=e80]:
+    

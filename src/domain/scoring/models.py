@@ -6,6 +6,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 PriorityStatus = Literal["high_priority", "medium_priority", "low_priority", "no_action"]
+ScreeningDecision = Literal["candidate", "screened_out"]
+ReviewStage = Literal["stage1_screening", "stage2_detailed_review"]
+AICertaintyDecision = Literal["clear_sign", "probable_sign", "human_review"]
 
 
 class ScoringRule(BaseModel):
@@ -40,3 +43,21 @@ class ScoringResult(BaseModel):
     confidence: float = Field(ge=0, le=1)
     applied_feature_keys: list[str]
     explanation: str = Field(min_length=1)
+    review_stage: ReviewStage = "stage1_screening"
+    screening_decision: ScreeningDecision
+    screening_reason: str = Field(min_length=1)
+
+
+class Stage2ReviewResult(BaseModel):
+    """Final detailed-review outcome for one shortlisted parcel."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    parcel_id: str = Field(min_length=1)
+    review_stage: ReviewStage = "stage2_detailed_review"
+    stage1_candidate_signals: list[str] = Field(default_factory=list)
+    stage2_final_signals: list[str] = Field(default_factory=list)
+    ai_certainty_decision: AICertaintyDecision
+    decision_reason: str = Field(min_length=1)
+    uncertainty_comment: str = Field(min_length=1)
+    confidence: float = Field(ge=0, le=1)

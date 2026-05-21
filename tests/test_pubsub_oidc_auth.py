@@ -72,7 +72,7 @@ def _mock_pubsub_oidc_verifier(monkeypatch):
             raise ValueError("wrong audience")
         return claims
 
-    monkeypatch.setattr("src.entrypoints.policies.id_token.verify_oauth2_token", _verify)
+    monkeypatch.setattr("src.entrypoints.oidc_policies.id_token.verify_oauth2_token", _verify)
 
 
 def test_pubsub_valid_oidc_accepted(monkeypatch):

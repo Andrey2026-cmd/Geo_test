@@ -28,6 +28,8 @@ class ImageryFrame(BaseModel):
     fragment_id: str = Field(min_length=1)
     image_uri: str = Field(min_length=1)
     provider: str = Field(min_length=1)
+    content_type: str = Field(min_length=1)
+    image_bytes: bytes = Field(min_length=1)
     width_px: int = Field(gt=0)
     height_px: int = Field(gt=0)
     captured_at: str | None = Field(default=None, min_length=1)

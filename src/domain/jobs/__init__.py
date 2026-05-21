@@ -1,5 +1,25 @@
 """Processing job domain models."""
 
-from .models import ProcessingJob, ProcessingStatus, ResultRow, TaskError
+from .models import (
+    ChunkReviewRow,
+    FragmentReviewRow,
+    ParcelReviewRow,
+    ProcessingJob,
+    ProcessingStatus,
+    ResultRow,
+    Stage1CandidateRow,
+    Stage2ReviewRow,
+    TaskError,
+)
 
-__all__ = ["ProcessingJob", "ProcessingStatus", "ResultRow", "TaskError"]
+__all__ = [
+    "ChunkReviewRow",
+    "FragmentReviewRow",
+    "ParcelReviewRow",
+    "ProcessingJob",
+    "ProcessingStatus",
+    "ResultRow",
+    "Stage1CandidateRow",
+    "Stage2ReviewRow",
+    "TaskError",
+]

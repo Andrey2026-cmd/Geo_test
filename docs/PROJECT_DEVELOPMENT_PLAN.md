@@ -94,10 +94,240 @@ These values are configuration, not secrets, and should remain in `.env` or depl
 Create one spreadsheet with these tabs:
 
 - `Results`: final parcel-level rows.
+- `SystemSettings`: customer-editable non-domain export and presentation settings.
 - `ScoringRules`: editable feature weights, thresholds, enabled flags, minimum confidence.
 - `PriorityThresholds`: high / medium / low priority score thresholds.
 - `RunSettings`: batch limits, fragment settings, pilot suburbs, output toggles.
 - `RunLog`: human-readable processing summary, not the authoritative state store.
+- `VisionPromptSystem`: backend-loaded system instruction for the vision agent.
+- `VisionFeatureCatalog`: editable feature catalog used to extend what the vision agent should detect.
+- `VisionRules`: editable ambiguity / ignore / review rules for image interpretation.
+
+### Vision prompt and contract decision
+
+The customer may extend what the vision agent looks for, but must not be able to break the backend contract.
+
+Decision:
+
+- Keep one fixed backend-to-agent transport contract.
+- Make the editable part a Google Sheets-driven detection catalog, not a free-form output schema.
+- Allow the customer to add or disable detection targets such as `broken_fence`, `damaged_roof`, `tarp`, `junk`, `overgrown_yard`, or similar features through Sheets.
+- Do not allow the customer to change the JSON output shape, required fields, coordinate schema, or parcel-level structure.
+
+What is editable in Sheets:
+
+- `feature_key`.
+- `feature_label`.
+- `category`.
+- `enabled`.
+- `prompt_description`.
+- `examples`.
+- `negative_examples`.
+- `annotation_label`.
+- `score_weight`.
+- `min_confidence`.
+
+What is fixed in code:
+
+- parcel-level output structure.
+- finding object structure.
+- `image_zone` schema.
+- confidence field types and ranges.
+- backend scoring pipeline shape.
+- backend annotation pipeline shape.
+
+Required behavior:
+
+- Backend loads `VisionPromptSystem`, `VisionFeatureCatalog`, and `VisionRules` through a Sheets adapter.
+- Backend validates the config with strict Pydantic models.
+- Backend composes the final vision prompt from the validated config.
+- `geo_vision_analysis_agent` may only return findings inside the fixed transport contract.
+- New customer-defined features must still arrive through the same fields, especially `feature_key`, `confidence`, `evidence_description`, and `image_zone`.
+
+Fallback safety:
+
+- Unknown `feature_key` values must not crash the pipeline.
+- Unknown features go into a quarantine / unmapped bucket for audit.
+- Backend must not include unknown features in final scoring until they are present in the validated feature catalog.
+
+Annotation rule:
+
+- Annotation must be generic and backend-owned.
+- Backend renders bbox/polygon evidence using `image_zone`.
+- Labels come from the validated catalog, for example `annotation_label` or `feature_label`.
+- Adding a new feature in Sheets must not require a new hardcoded drawing branch in code.
+
+### Two-stage parcel selection decision
+
+The parcel screening workflow must be split into two backend-owned stages.
+
+Stage 1: candidate screening
+
+- Backend sends parcel-aware fragments for broad screening.
+- The vision agent does not try to produce the final customer report for every parcel in the region.
+- The first task is to identify candidate parcels that look problematic enough for deeper review.
+- Candidate-selection features at this stage are:
+  - trees overhanging roofs or outbuildings;
+  - green / dark / empty pool;
+  - strong overgrowth;
+  - rubbish / storage clutter;
+  - tarp / temporary structure;
+  - poor roof condition;
+  - 3+ vehicles;
+  - general appearance of neglect.
+
+Stage 2: detailed candidate review
+
+- Backend focuses follow-up analysis only on candidate parcels from stage 1.
+- The second pass produces higher-value parcel findings, scoring inputs, annotations, and customer-facing export rows.
+- Non-candidate parcels are not the main review target and should not consume the same deep-analysis budget.
+- Stage 2 uses candidate-focused imagery: one target parcel plus adjacent context parcels.
+- The target parcel remains the primary review subject even when adjacent parcels are visible in the same image.
+
+Final customer-facing status semantics
+
+- The final Stage 2 status is not neglect severity.
+- It is AI certainty about the detected issue.
+- Required final certainty levels are:
+  - `clear_sign`
+  - `probable_sign`
+  - `human_review`
+- Meaning:
+  - `clear_sign`: AI sees the problem clearly and has minimal doubt.
+  - `probable_sign`: AI sees likely evidence, but some error risk remains.
+  - `human_review`: AI cannot confidently determine what it sees or cannot confidently assign the signal to the parcel.
+
+Final export decision
+
+- Clean parcels screened out at Stage 1 do not go into the final customer-facing spreadsheet tabs.
+- They remain backend-internal diagnostics only.
+- Stage 1 and Stage 2 customer-facing data must be written to separate spreadsheet tabs, not mixed into one sheet.
+- The previous preview-only contour is no longer the target product behavior.
+- The production target is full-region Stage 1 screening followed by Stage 2 review of shortlisted parcels.
+
+What changes:
+
+- the vision layer is no longer treated as one flat pass over all parcels;
+- the product becomes a screening pipeline first, detailed parcel review second;
+- preview and production behavior should align with this two-stage intent.
+
+Why this is needed:
+
+- many parcels in expensive or dense townhouse areas are not likely problem targets;
+- the system should spend deeper analysis budget only where the first screening pass found meaningful signals;
+- this makes the product more operationally useful and more defensible in a customer-facing case study.
+
+Layer affected:
+
+- `use_cases/fragment_processing`
+- `use_cases/vision_analysis`
+- `use_cases/scoring`
+- `use_cases/result_export`
+- Google Sheets vision instruction surface
+
+What this protects:
+
+- cost efficiency;
+- screening relevance;
+- customer trust in why certain parcels were escalated.
+
+What errors it prevents:
+
+- spending equal effort on clean parcels and likely-problem parcels;
+- exporting large volumes of unimportant parcels as if they were equally interesting;
+- presenting the product as generic image analysis instead of targeted neglected-property screening.
+
+### Manual chunk-driven processing decision
+
+The customer-facing unit of request remains the suburb or region name, but the backend execution unit must change from one long suburb run to backend-owned region chunks.
+
+Decision:
+
+- The system must not auto-process the whole suburb after one accidental user command.
+- Automatic chunk-to-chunk progression is disabled.
+- Backend must build a persistent chunk map for the region and expose it to the client.
+- The client manually selects which chunk or chunks to process.
+- Stage 1 and Stage 2 then run only inside the selected chunk scope.
+
+Required behavior:
+
+- Backend resolves the official region.
+- Backend fetches parcels for that region.
+- Backend deterministically builds a persistent `RegionChunkMap`.
+- Backend stores chunk geometry, chunk numbering, and a map artifact for later reuse.
+- The same region should reuse the same chunk layout version unless the layout policy changes.
+- The client can later say:
+  - `Labrador chunk 2`
+  - `Labrador chunk 1 and 3`
+  - `show Labrador chunk map`
+- The intake agent interprets this as structured backend intent.
+- Backend validates chunk IDs and runs only the selected chunks.
+
+Execution rule:
+
+- `region = client scope`
+- `chunk = execution scope`
+- `parcel = result scope`
+
+What changes:
+
+- the product no longer treats the full suburb as one runtime processing job;
+- the client controls which chunks consume tokens and time;
+- large regions become resumable and operationally safe because no single run has to own the whole suburb.
+
+Why this is needed:
+
+- long-running full-suburb jobs are too slow and unstable for Cloud Run + Pub/Sub runtime;
+- clients may want to inspect only a specific part of the suburb instead of paying for the whole area;
+- the same region may be revisited weeks later, so chunk layouts must persist in backend state.
+
+Layer affected:
+
+- `domain/geo`
+- `domain/jobs`
+- `use_cases/fragment_processing`
+- `use_cases/geo_intake`
+- `services/geo_processing`
+- `adapters/storage`
+
+What this protects:
+
+- token spend control;
+- predictable runtime boundaries;
+- resumability by chunk instead of by whole suburb;
+- client-controlled prioritization of map areas.
+
+What errors it prevents:
+
+- accidental full-suburb processing from one mistaken Telegram command;
+- region runs timing out or being shut down before completion;
+- losing progress because one large execution path owned too much of the suburb.
+
+### Address enrichment decision
+
+The customer-facing export must include a parcel address field.
+
+Decision:
+
+- `parcel_id` alone is not enough for manual follow-up.
+- Backend must enrich parcel-level export rows with address or best-available official property address text before final export.
+
+Required export additions:
+
+- `address_text` or equivalent address field in `Results`.
+
+Why this is needed:
+
+- the customer ultimately reviews real properties, not parcel IDs in isolation;
+- address visibility makes the spreadsheet immediately actionable;
+- a case-study-quality output must be understandable without requiring GIS lookup outside the product.
+
+Layer affected:
+
+- `adapters/geo_data`
+- `use_cases/result_export`
+- `domain/jobs`
+- Google Sheets `Results` contract
 
 ### Google Drive structure to prepare
 
@@ -179,9 +409,10 @@ For this project, the working architecture must become a backend-first Geo-AI ba
 
 ### Agent boundary
 
-Project `AGENTS.md` allows only two Geo-AI agents:
+Project `AGENTS.md` allows three Geo-AI agents:
 
 - `geo_intake_agent`: interprets Telegram text and returns structured intent.
+- `geo_spatial_planning_agent`: groups parcels inside the selected chunk into puzzle-like Stage 1 fragments.
 - `geo_vision_analysis_agent`: analyzes map fragment images and returns structured parcel-level findings.
 
 The user-facing phrase "primary agent" should be implemented as `geo_intake_agent`, not as the old generic assistant `primary_agent`. This avoids importing old conversational assistant behavior into Geo-AI.
@@ -234,6 +465,8 @@ Telegram
 -> Pub/Sub task dispatch
 -> cadastral parcel fetching
 -> parcel-aware fragment building
+-> selected-chunk review mode selection
+-> whole chunk screening OR AI fragment review OR parcel/address review
 -> imagery fetching
 -> geo_vision_analysis_agent
 -> backend validation
@@ -682,6 +915,7 @@ What changes:
 - Implement `geo_vision_analysis_agent`.
 - It receives fragment image plus parcel overlay/context and returns strict structured output by `parcel_id`.
 - Output includes findings, confidence, evidence description, image zones, ambiguity flags.
+- The prompt for what to detect is assembled by backend from Google Sheets configuration, not hardcoded only in code.
 
 Why this is needed:
 
@@ -698,18 +932,23 @@ What this protects:
 
 - Keeps AI as interpreter, not orchestrator.
 - Makes evidence auditable.
+- Lets the customer expand the detection catalog without changing the transport contract.
 
 Errors prevented:
 
 - AI returning only generic text.
 - AI assigning final status as source of truth.
 - Findings not linked to parcels.
+- Customer prompt edits breaking the backend parser.
+- New detection targets forcing code changes in output schema or annotation logic.
 
 Deliverables:
 
 - Vision output contract.
+- Sheets-driven vision prompt/config contract.
 - Parser and semantic validator.
 - Tests for malformed AI output.
+- Tests for unknown feature quarantine and catalog-driven feature validation.
 
 ### Step 3. Scoring settings from Google Sheets
 
@@ -782,6 +1021,7 @@ What changes:
 
 - Create annotated images with parcel boundaries, parcel IDs, findings, and evidence zones.
 - Keep annotation generation as backend logic.
+- Drive annotation labels and colors from the validated feature catalog instead of hardcoded per-feature branches.
 
 Why this is needed:
 
@@ -807,6 +1047,7 @@ Deliverables:
 - Annotation service.
 - Visual fixture tests.
 - Source and annotated image artifacts.
+- Generic annotation renderer that supports newly added catalog features without transport contract changes.
 
 ### Step 6. Google Drive storage
 
@@ -1079,7 +1320,7 @@ Deliverables:
 8. Implement `geo_intake_agent`.
 9. Implement official region resolver.
 10. Implement parcel fetching.
-11. Implement parcel-aware fragment planner.
+11. Implement parcel-aware fragment planner and selected-chunk puzzle planner.
 12. Implement Firestore task state and idempotency.
 13. Implement Pub/Sub async task execution.
 14. Implement imagery provider.
@@ -1096,9 +1337,21 @@ Deliverables:
 
 ## 7. Definition of done
 
+### Current execution truth update
+
+- The runtime path is now manual chunk-driven, not automatic full-suburb progression.
+- Client-facing control flow is:
+  - ask for a suburb
+  - backend prepares and persists the chunk map
+  - client explicitly chooses chunk(s)
+  - backend chooses whole chunk, AI fragment, or parcel/address review mode
+  - backend runs stage 1 and stage 2 only inside the selected chunk scope or jumps directly to stage 2 for direct-review modes
+- `geo_intake_agent` is treated as a natural-language translator into backend intents rather than as a command parser fallback.
+- Telegram is only the transport surface; backend remains the owner of chunk state, chunk map persistence, and chunk execution.
+
 - Architecture follows backend-first ports/adapters separation.
 - Domain and use cases do not import Telegram, Google Sheets, Google Drive, Vertex, ArcGIS, or Firestore SDKs.
-- Only two Geo-AI agents are active: `geo_intake_agent` and `geo_vision_analysis_agent`.
+- Three Geo-AI agents are active: `geo_intake_agent`, `geo_spatial_planning_agent`, and `geo_vision_analysis_agent`.
 - Memory agents and assistant memory pipeline are removed from runtime.
 - Results are one row per cadastral parcel.
 - Scoring is backend-owned and configurable through Google Sheets.

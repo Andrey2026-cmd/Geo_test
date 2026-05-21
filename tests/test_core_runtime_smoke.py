@@ -129,6 +129,43 @@ def test_pubsub_processing_error_marks_failed(monkeypatch):
     assert failed["called"] is True
 
 
+def test_pubsub_deterministic_failure_returns_200_without_retry(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setattr("src.entrypoints.pubsub_routes.verify_pubsub_oidc_jwt", lambda *_args, **_kwargs: True)
+    monkeypatch.setattr(
+        "src.entrypoints.pubsub_pipeline.start_normalized_event_processing",
+        lambda **_kwargs: type("S", (), {"decision": "started", "should_process": True, "status": "processing"})(),
+    )
+    completed = {"called": False}
+    monkeypatch.setattr(
+        "src.entrypoints.pubsub_pipeline.complete_normalized_event_processing",
+        lambda *_args, **_kwargs: completed.__setitem__("called", True),
+    )
+    monkeypatch.setattr("src.entrypoints.pubsub_pipeline.fail_normalized_event_processing", lambda *_args, **_kwargs: None)
+
+    class _Svc:
+        async def handle_normalized_message(self, _normalized):
+            return PipelineResult(
+                status="failed",
+                reply_text="Chunk processing failed",
+                error_type="deterministic_planner_failure",
+            )
+
+    monkeypatch.setattr("src.entrypoints.pubsub_routes.geo_ingress_orchestrator", lambda _settings=None: _Svc())
+
+    response = client.post(
+        "/pubsub",
+        json=_pubsub_request_payload(
+            {"channel": "telegram", "source_identity": "1", "event_identity": "1", "conversation_identity": "1", "text": "Carrara"}
+        ),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
+    assert response.json()["pipeline_status"] == "failed"
+    assert completed["called"] is True
+
+
 def test_pubsub_duplicate_in_progress_returns_200(monkeypatch):
     client = TestClient(app)
     monkeypatch.setattr("src.entrypoints.pubsub_routes.verify_pubsub_oidc_jwt", lambda *_args, **_kwargs: True)

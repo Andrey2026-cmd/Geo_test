@@ -55,6 +55,23 @@ def test_load_settings_vertex_mode(monkeypatch):
     assert settings.vertex_vision_model == "gemini-2.5-flash"
 
 
+def test_load_settings_strips_secret_and_url_whitespace(monkeypatch):
+    _set_minimal_valid_vertex_env(monkeypatch)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token-with-crlf\r\n")
+    monkeypatch.setenv("TELEGRAM_WEBHOOK_SECRET", "secret-value\r\n")
+    monkeypatch.setenv("STATUS_ENDPOINT_TOKEN", "status-token\r\n")
+    monkeypatch.setenv("PUBSUB_PUSH_AUDIENCE", "https://service.example.test/pubsub\r\n")
+    monkeypatch.setenv("TELEGRAM_API_BASE", "https://api.telegram.org/\r\n")
+
+    settings = load_settings()
+
+    assert settings.telegram_bot_token == "token-with-crlf"
+    assert settings.telegram_webhook_secret == "secret-value"
+    assert settings.status_endpoint_token == "status-token"
+    assert settings.pubsub_push_audience == "https://service.example.test/pubsub"
+    assert settings.telegram_api_base == "https://api.telegram.org/"
+
+
 def test_load_settings_fake_mode_does_not_require_vertex_project(monkeypatch):
     _set_minimal_valid_vertex_env(monkeypatch)
     monkeypatch.setenv("LLM_PROVIDER", "fake")

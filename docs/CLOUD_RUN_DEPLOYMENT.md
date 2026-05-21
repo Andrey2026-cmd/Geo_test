@@ -75,6 +75,7 @@ gcloud run deploy geoproperty-scout-qld `
   --set-env-vars "VERTEX_VISION_MODEL=gemini-3.1-pro-preview" `
   --set-env-vars "GOOGLE_SHEETS_SPREADSHEET_ID=170r4cvvKj_8tzmEmc5-Lgo8iHWw-cWUIwWXLTR2YrHU" `
   --set-env-vars "GOOGLE_DRIVE_OUTPUT_FOLDER_ID=1s6GG8jD80MdX-4uDvrNAI2ee68BMjjqi" `
+  --set-env-vars "GOOGLE_DRIVE_CHUNK_MAP_FOLDER_ID=1BJCuVcczehNWjUgQ5oiNpnSedeBUKGm9" `
   --set-env-vars "ADMIN_CHAT_IDS=5860759471" `
   --set-env-vars "QLD_ARCGIS_BASE_URL=https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer" `
   --set-env-vars "QLD_REGION_LAYER_ID=19" `
@@ -85,6 +86,29 @@ gcloud run deploy geoproperty-scout-qld `
   --set-secrets "TELEGRAM_BOT_TOKEN=TELEGRAM_BOT_TOKEN:latest" `
   --set-secrets "TELEGRAM_WEBHOOK_SECRET=TELEGRAM_WEBHOOK_SECRET:latest" `
   --set-secrets "STATUS_ENDPOINT_TOKEN=STATUS_ENDPOINT_TOKEN:latest"
+```
+
+## ADK agent config
+
+The agent contour reads deploy-time configuration from environment variables.
+
+Use this block for the agent-specific `.env` template and for local ADK runtime overrides:
+
+```text
+GOOGLE_GENAI_USE_VERTEXAI=1
+GOOGLE_CLOUD_LOCATION=europe-west1
+GEO_ADK_PROJECT_ID=geoproperty-001
+GEO_ADK_REGION=europe-west1
+GEO_ADK_STAGING_BUCKET=gs://geoproperty-agent-staging
+GEO_INTAKE_AGENT_NAME=Geo_Intake_Agent
+GEO_INTAKE_AGENT_MODEL=gemini-2.5-flash
+GEO_INTAKE_AGENT_DESCRIPTION=Project-bounded text intake agent for Queensland property-screening commands.
+GEO_SPATIAL_PLANNING_AGENT_NAME=Geo_Spatial_Planning_Agent
+GEO_SPATIAL_PLANNING_AGENT_MODEL=gemini-2.5-flash
+GEO_SPATIAL_PLANNING_AGENT_DESCRIPTION=Project-bounded spatial planning agent for Queensland chunk grouping and Stage 1 puzzle planning.
+GEO_VISION_ANALYSIS_AGENT_NAME=Geo_Vision_Analysis_Agent
+GEO_VISION_ANALYSIS_AGENT_MODEL=gemini-2.5-flash
+GEO_VISION_ANALYSIS_AGENT_DESCRIPTION=Project-bounded parcel-aware vision screening agent for Queensland imagery.
 ```
 
 Notes:

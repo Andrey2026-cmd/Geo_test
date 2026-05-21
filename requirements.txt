@@ -9,6 +9,7 @@ python-multipart==0.0.21
 
 httpx==0.28.1
 requests==2.32.5
+Pillow==11.2.1
 
 google-auth==2.49.0
 google-api-core==2.28.1

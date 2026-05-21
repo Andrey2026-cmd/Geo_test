@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
+from ...core.request import MediaInput
 from ...llm_base_contracts import LLMMeta
 from ...core.request import LLMRequest
 from ...core.result import LLMResult as CoreLLMResult
@@ -14,6 +15,8 @@ class ProviderRequestParts:
     model: str
     instructions: str
     input: str
+    timeout_s: Optional[int] = None
+    media_inputs: list[MediaInput] = field(default_factory=list)
     context: dict[str, Any] = field(default_factory=dict)
     structured_output: Optional[dict[str, Any]] = None
     tool_capabilities: list[dict[str, Any]] = field(default_factory=list)
@@ -50,12 +53,14 @@ def provider_parts_to_core_request(parts: ProviderRequestParts, *, task: str, me
     return LLMRequest(
         task=task,
         input=parts.input,
+        media_inputs=parts.media_inputs,
         context=parts.context,
         structured_output=parts.structured_output,
         tool_capabilities=parts.tool_capabilities,
         model=parts.model,
         metadata=metadata,
         provider_metadata=parts.provider_metadata,
+        timeout_s=parts.timeout_s,
         max_retries=max_retries,
     )
 

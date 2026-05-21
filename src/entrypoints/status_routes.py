@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from .policies import is_status_endpoint_request_authorized
+from .token_policies import is_status_endpoint_request_authorized
 
 router = APIRouter()
 

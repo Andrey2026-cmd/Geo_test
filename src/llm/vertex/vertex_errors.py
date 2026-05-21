@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import time
 
-from ...utils.log_redaction import redact
+from ...utils.redaction_support import redact
 from ..core.errors import (
     ERROR_AUTH,
     ERROR_BAD_REQUEST,

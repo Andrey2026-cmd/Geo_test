@@ -5,7 +5,7 @@ from typing import Any, Callable, Protocol, runtime_checkable
 
 from .core.result import LLMResult as CoreLLMResult
 from .llm_base_contracts import TaskName
-from .tasks import geo_intake_task, geo_vision_analysis_task
+from .tasks import geo_intake_task, geo_spatial_planning_task, geo_vision_analysis_task
 from .tasks.helpers.task_request_builder import ProviderRequestParts
 
 BuildProviderRequestFn = Callable[[dict[str, Any], Any], ProviderRequestParts]
@@ -26,6 +26,10 @@ class TaskDefinition:
 
 TASK_REGISTRY: dict[TaskName, TaskDefinition] = {
     "geo_intake_task": TaskDefinition(task_name="geo_intake_task", implementation=geo_intake_task),
+    "geo_spatial_planning_task": TaskDefinition(
+        task_name="geo_spatial_planning_task",
+        implementation=geo_spatial_planning_task,
+    ),
     "geo_vision_analysis_task": TaskDefinition(
         task_name="geo_vision_analysis_task",
         implementation=geo_vision_analysis_task,

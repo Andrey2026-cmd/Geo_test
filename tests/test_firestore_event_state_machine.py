@@ -8,6 +8,10 @@ from src.adapters.database.firestore.event_state_machine import (
     START_DECISION_STARTED,
     start_normalized_event_processing,
 )
+from src.adapters.database.firestore.event_state_machine_start_support import (
+    build_retry_start_payload,
+    build_start_payload,
+)
 
 
 class _Conflict409(Exception):
@@ -141,3 +145,34 @@ def test_start_processing_conflict_409_is_treated_as_already_completed(monkeypat
 
     assert result.decision == START_DECISION_ALREADY_COMPLETED
     assert result.should_process is False
+
+
+def test_start_support_payload_builders_preserve_state_machine_contract() -> None:
+    now = datetime.now(timezone.utc)
+
+    first_payload = build_start_payload(
+        now=now,
+        channel="telegram",
+        conversation_identity="chat-1",
+        event_identity="evt-1",
+        source="pubsub",
+        owner="worker-1",
+        attempt_count=1,
+        owner_token="token-1",
+    )
+    retry_payload = build_retry_start_payload(
+        now=now,
+        channel="telegram",
+        conversation_identity="chat-1",
+        event_identity="evt-1",
+        source="pubsub",
+        owner="worker-1",
+        attempt_count=2,
+        owner_token="token-2",
+    )
+
+    assert first_payload["attempt_count"] == 1
+    assert first_payload["first_received_at"] == now
+    assert retry_payload["attempt_count"] == 2
+    assert "first_received_at" not in retry_payload
+    assert retry_payload["processing_owner_token"] == "token-2"

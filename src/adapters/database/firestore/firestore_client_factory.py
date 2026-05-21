@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover - fallback for local dev
     firestore = None  # type: ignore[assignment]
 
 from src.settings import load_settings
-from src.utils.log_redaction import redact
+from src.utils.redaction_support import redact
 
 logger = logging.getLogger(__name__)
 

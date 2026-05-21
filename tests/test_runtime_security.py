@@ -4,7 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 import pytest
 
-from src.entrypoints import policies
+from src.entrypoints import token_policies as policies
 from src.main import app
 from src.settings import Settings
 

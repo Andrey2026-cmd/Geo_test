@@ -22,6 +22,7 @@ def test_parcel_and_fragment_models_are_strict() -> None:
     parcel = CadastralParcel(
         parcel_id="parcel-1",
         lot_plan="1/SP123",
+        address_text="1 Example Street, Carrara",
         region_id="carrara",
         geometry=geometry,
         source="qld_arcgis",
@@ -30,6 +31,8 @@ def test_parcel_and_fragment_models_are_strict() -> None:
         fragment_id="fragment-1",
         region_id="carrara",
         parcel_ids=[parcel.parcel_id],
+        analysis_parcel_ids=[parcel.parcel_id],
+        deferred_parcel_ids=[],
         bbox_min=_coordinate(153.35, -28.04),
         bbox_max=_coordinate(153.38, -28.01),
         target_width_px=1600,
@@ -37,6 +40,7 @@ def test_parcel_and_fragment_models_are_strict() -> None:
     )
 
     assert fragment.parcel_ids == ["parcel-1"]
+    assert fragment.analysis_parcel_ids == ["parcel-1"]
 
     with pytest.raises(ValidationError):
         RegionBoundary(
@@ -71,11 +75,15 @@ def test_scoring_config_and_result_row_are_strict() -> None:
         job_id="job-1",
         region_name="Carrara",
         parcel_id="parcel-1",
+        address_text="1 Example Street, Carrara",
         coordinates="-28.02,153.36",
         found_features="green_pool",
         confidence=0.82,
         score=30,
         status="medium_priority",
+        review_stage="stage1_screening",
+        candidate_decision="candidate",
+        candidate_reason="Stage 1 candidate triggered by: green_pool",
         reason="Green pool detected",
     )
 

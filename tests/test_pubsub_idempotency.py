@@ -1,5 +1,5 @@
 from src.entrypoints.pubsub_pipeline import process_pubsub_normalized_event
-from src.entrypoints.policies import normalize_idempotency_key_parts
+from src.entrypoints.idempotency_policies import normalize_idempotency_key_parts
 
 
 def test_normalize_idempotency_key_parts_makes_event_identity_firestore_safe():

@@ -38,16 +38,14 @@ class FirestoreTaskStateRepository:
             client = get_firestore_client()
             if client is None:
                 return None
-            query = (
-                client.collection(self._collection)
-                .where("chat_id", "==", chat_id)
-                .order_by("updated_at", direction="DESCENDING")
-                .limit(1)
-            )
-            documents = list(query.stream())
-            if not documents:
+            query = client.collection(self._collection).where("chat_id", "==", chat_id)
+            jobs: list[ProcessingJob] = []
+            for document in query.stream():
+                payload = document.to_dict() or {}
+                jobs.append(ProcessingJob.model_validate(payload))
+            if not jobs:
                 return None
-            payload = documents[0].to_dict() or {}
-            return ProcessingJob.model_validate(payload)
+            jobs.sort(key=lambda item: item.updated_at, reverse=True)
+            return jobs[0]
 
         return await run_blocking(_load_latest)

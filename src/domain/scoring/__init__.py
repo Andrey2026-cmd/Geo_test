@@ -1,5 +1,5 @@
 """Scoring domain models."""
 
-from .models import PriorityStatus, ScoringConfig, ScoringResult, ScoringRule
+from .models import AICertaintyDecision, PriorityStatus, ScoringConfig, ScoringResult, ScoringRule, Stage2ReviewResult
 
-__all__ = ["PriorityStatus", "ScoringConfig", "ScoringResult", "ScoringRule"]
+__all__ = ["AICertaintyDecision", "PriorityStatus", "ScoringConfig", "ScoringResult", "ScoringRule", "Stage2ReviewResult"]

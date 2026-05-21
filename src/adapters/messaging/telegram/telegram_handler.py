@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from src.domain.normalized_ingress_event import NormalizedIngressEvent
-from src.entrypoints.payloads import TelegramWebhookRequest
+from src.entrypoints.telegram_payloads import TelegramWebhookRequest
 
 logger = logging.getLogger(__name__)
 

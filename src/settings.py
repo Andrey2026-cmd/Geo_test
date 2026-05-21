@@ -9,59 +9,28 @@ from typing import Optional
 from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .utils.log_redaction import RedactingLogFilter, install_redaction_logging_policy
+from .settings_runtime import (
+    configure_dependency_log_levels,
+    ensure_redaction_logging_enforced,
+    should_skip_dotenv,
+)
+from .settings_contract_support import (
+    default_pubsub_topic_id,
+    normalize_env_backed_string,
+    normalize_llm_gateway_mode,
+    normalize_llm_provider,
+    normalize_messaging_provider,
+    normalize_rate_limit_backend,
+    normalize_rate_limit_fail_mode,
+    normalize_result_export_language,
+    parse_admin_chat_ids,
+    validate_positive_processing_timer,
+    validate_positive_rate_limit,
+    validate_runtime_settings,
+)
 from .utils.structured_logging import configure_structured_logging
 
 logger = logging.getLogger(__name__)
-
-
-def _should_skip_dotenv() -> bool:
-    """Skip .env loading for pytest/test environment isolation."""
-    environment = (os.getenv("ENVIRONMENT") or os.getenv("APP_ENV") or os.getenv("ENV") or "").strip().lower()
-    return environment == "test" or "PYTEST_CURRENT_TEST" in os.environ
-
-
-def _is_dev_mode(settings: "Settings") -> bool:
-    """Return True when debug-level dependency logs are acceptable."""
-    env = (settings.environment or "").strip().lower()
-    if env in {"dev", "local", "development"}:
-        return True
-
-    debug_flag = (os.getenv("DEBUG") or "").strip().lower()
-    return debug_flag in {"1", "true", "yes", "on"}
-
-
-def _is_production_like_environment(environment: str) -> bool:
-    normalized = (environment or "").strip().lower()
-    return normalized in {"prod", "production", "staging", "stage", "preprod", "preproduction"}
-
-
-def _configure_dependency_log_levels(settings: "Settings") -> None:
-    """Prevent sensitive data leakage from verbose third-party loggers."""
-    if _is_dev_mode(settings):
-        dependency_level_name = settings.log_level.upper()
-    else:
-        dependency_level_name = "WARNING"
-
-    dependency_level = getattr(logging, dependency_level_name, logging.WARNING)
-    logging.getLogger("httpx").setLevel(dependency_level)
-    logging.getLogger("httpcore").setLevel(dependency_level)
-
-
-def _ensure_redaction_logging_enforced() -> None:
-    """
-    Ensure redaction policy is applied to the root pipeline and to any handlers
-    that may have been attached after the first settings load.
-    """
-    install_redaction_logging_policy()
-
-    root_logger = logging.getLogger()
-    if not any(isinstance(flt, RedactingLogFilter) for flt in root_logger.filters):
-        root_logger.addFilter(RedactingLogFilter())
-
-    for handler in root_logger.handlers:
-        if not any(isinstance(flt, RedactingLogFilter) for flt in handler.filters):
-            handler.addFilter(RedactingLogFilter())
 
 
 class Settings(BaseSettings):
@@ -141,6 +110,14 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("GOOGLE_DRIVE_OUTPUT_FOLDER_ID"),
     )
+    google_drive_chunk_map_folder_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GOOGLE_DRIVE_CHUNK_MAP_FOLDER_ID"),
+    )
+    result_export_language: str = Field(
+        default="ru",
+        validation_alias=AliasChoices("RESULT_EXPORT_LANGUAGE"),
+    )
     qld_arcgis_base_url: str = Field(
         default="https://spatial-gis.information.qld.gov.au/arcgis/rest/services",
         validation_alias=AliasChoices("QLD_ARCGIS_BASE_URL"),
@@ -156,6 +133,22 @@ class Settings(BaseSettings):
         default="gemini-2.5-flash",
         validation_alias=AliasChoices("VERTEX_VISION_MODEL"),
     )
+    vision_prompt_cache_ttl_seconds: int = Field(
+        default=300,
+        validation_alias=AliasChoices("VISION_PROMPT_CACHE_TTL_SECONDS"),
+    )
+    vision_analysis_min_interval_seconds: float = Field(
+        default=1.0,
+        validation_alias=AliasChoices("VISION_ANALYSIS_MIN_INTERVAL_SECONDS"),
+    )
+    vision_analysis_timeout_seconds: int = Field(
+        default=60,
+        validation_alias=AliasChoices("VISION_ANALYSIS_TIMEOUT_SECONDS"),
+    )
+    gemini_retry_backoff_seconds: float = Field(
+        default=2.0,
+        validation_alias=AliasChoices("GEMINI_RETRY_BACKOFF_SECONDS"),
+    )
 
     @field_validator("gcp_project_id")
     @classmethod
@@ -164,61 +157,73 @@ class Settings(BaseSettings):
             raise ValueError("GCP project id must be provided")
         return value
 
+    @field_validator(
+        "telegram_bot_token",
+        "telegram_api_base",
+        "telegram_webhook_secret",
+        "pubsub_topic_name",
+        "pubsub_topic_id",
+        "pubsub_push_service_account_email",
+        "pubsub_push_audience",
+        "status_endpoint_token",
+        "llm_model",
+        "vertex_project",
+        "vertex_location",
+        "google_sheets_spreadsheet_id",
+        "google_drive_output_folder_id",
+        "google_drive_chunk_map_folder_id",
+        "result_export_language",
+        "qld_arcgis_base_url",
+        "qld_region_layer_id",
+        "qld_parcel_layer_id",
+        "qld_imagery_export_url",
+        "vertex_text_model",
+        "vertex_vision_model",
+        mode="before",
+    )
+    @classmethod
+    def _normalize_env_backed_strings(cls, value):
+        return normalize_env_backed_string(value)
+
     @field_validator("admin_chat_ids", mode="before")
     @classmethod
     def _parse_admin_ids(cls, value):
-        if value in (None, "", []):
-            return []
-        if isinstance(value, (list, tuple)):
-            return [int(item) for item in value]
-        if isinstance(value, str):
-            parts = [part.strip() for part in value.split(",") if part.strip()]
-            return [int(part) for part in parts]
-        return [int(value)]
+        return parse_admin_chat_ids(value)
 
     @field_validator("pubsub_topic_id")
     @classmethod
     def _default_topic_id(cls, value, info):
-        if value:
-            return value
-        return info.data.get("pubsub_topic_name")
+        return default_pubsub_topic_id(value, info.data.get("pubsub_topic_name"))
 
     @field_validator("messaging_provider")
     @classmethod
     def _normalize_messaging_provider(cls, value: str) -> str:
-        normalized = (value or "none").strip().lower()
-        if normalized not in {"telegram", "none"}:
-            raise ValueError("MESSAGING_PROVIDER must be one of: telegram, none")
-        return normalized
+        return normalize_messaging_provider(value)
 
     @field_validator("rate_limit_backend")
     @classmethod
     def _normalize_rate_limit_backend(cls, value: str) -> str:
-        normalized = (value or "firestore").strip().lower()
-        if normalized not in {"firestore", "inmemory"}:
-            raise ValueError("RATE_LIMIT_BACKEND must be one of: firestore, inmemory")
-        return normalized
+        return normalize_rate_limit_backend(value)
 
     @field_validator("rate_limit_fail_mode")
     @classmethod
     def _normalize_rate_limit_fail_mode(cls, value: str) -> str:
-        normalized = (value or "closed").strip().lower()
-        if normalized not in {"open", "closed"}:
-            raise ValueError("RATE_LIMIT_FAIL_MODE must be one of: open, closed")
-        return normalized
+        return normalize_rate_limit_fail_mode(value)
 
     @field_validator("llm_provider")
     @classmethod
     def _normalize_provider(cls, value: str) -> str:
-        normalized = (value or "").strip().lower()
-        if normalized not in {"fake", "vertex", "gemini_structured"}:
-            raise ValueError("LLM_PROVIDER must be one of: fake, vertex, gemini_structured")
-        return normalized
+        return normalize_llm_provider(value)
 
     @field_validator("llm_gateway_mode")
     @classmethod
     def _normalize_mode(cls, value: str) -> str:
-        return (value or "stub").strip().lower()
+        return normalize_llm_gateway_mode(value)
+
+    @field_validator("result_export_language")
+    @classmethod
+    def _normalize_result_export_language(cls, value: str) -> str:
+        return normalize_result_export_language(value)
 
     @field_validator(
         "processing_lease_duration_seconds",
@@ -227,9 +232,7 @@ class Settings(BaseSettings):
     )
     @classmethod
     def _validate_positive_processing_timers(cls, value: int) -> int:
-        if int(value) <= 0:
-            raise ValueError("Processing lease intervals must be positive integers")
-        return int(value)
+        return validate_positive_processing_timer(value)
 
     @field_validator(
         "rate_limit_max_events",
@@ -237,47 +240,23 @@ class Settings(BaseSettings):
         "ingress_rate_limit_max_events",
         "ingress_rate_limit_window_seconds",
         "ingress_global_safety_cap_max_events",
+        "vision_prompt_cache_ttl_seconds",
+        "vision_analysis_timeout_seconds",
     )
     @classmethod
     def _validate_positive_rate_limits(cls, value: int) -> int:
-        if int(value) <= 0:
-            raise ValueError("Rate limit values must be positive integers")
-        return int(value)
+        return validate_positive_rate_limit(value)
 
 
 def validate_settings(settings: Settings) -> None:
     """Fail-fast checks for conditional mandatory settings."""
-    missing: list[str] = []
-
-    if settings.llm_provider in {"vertex", "gemini_structured"}:
-        if not settings.vertex_project:
-            missing.append("VERTEX_PROJECT (required when LLM_PROVIDER is vertex or gemini_structured)")
-
-    if settings.processing_lease_renew_interval_seconds >= settings.processing_lease_duration_seconds:
-        missing.append("PROCESSING_LEASE_RENEW_INTERVAL_SECONDS must be lower than PROCESSING_LEASE_DURATION_SECONDS")
-    if settings.processing_stale_reclaim_seconds < settings.processing_lease_duration_seconds:
-        missing.append("PROCESSING_STALE_RECLAIM_SECONDS must be >= PROCESSING_LEASE_DURATION_SECONDS")
-
-    if (
-        _is_production_like_environment(settings.environment)
-        and settings.rate_limit_fail_mode == "open"
-        and not settings.allow_unsafe_rate_limit_fail_open_in_production
-    ):
-        missing.append(
-            "RATE_LIMIT_FAIL_MODE=open is not allowed in production-like environments. "
-            "Set RATE_LIMIT_FAIL_MODE=closed or explicitly set "
-            "ALLOW_UNSAFE_RATE_LIMIT_FAIL_OPEN_IN_PRODUCTION=true to bypass this startup guard."
-        )
-
-    if missing:
-        formatted = "; ".join(missing)
-        raise ValueError(f"Invalid settings: missing required environment variables: {formatted}")
+    validate_runtime_settings(settings)
 
 
 @lru_cache()
 def _load_settings_cached() -> Settings:
     """Load and validate settings once; safe to cache because this is pure config loading."""
-    settings = Settings(_env_file=None) if _should_skip_dotenv() else Settings()
+    settings = Settings(_env_file=None) if should_skip_dotenv() else Settings()
     validate_settings(settings)
     return settings
 
@@ -291,8 +270,12 @@ def load_settings() -> Settings:
     """
     settings = _load_settings_cached()
     configure_structured_logging(level=getattr(logging, settings.log_level.upper(), logging.INFO))
-    _ensure_redaction_logging_enforced()
-    _configure_dependency_log_levels(settings)
+    ensure_redaction_logging_enforced()
+    configure_dependency_log_levels(
+        environment=settings.environment,
+        debug_flag=os.getenv("DEBUG") or "",
+        log_level=settings.log_level,
+    )
     return settings
 
 

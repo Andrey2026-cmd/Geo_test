@@ -14,7 +14,7 @@ from src.adapters.database.firestore.event_state_machine import (
     renew_normalized_event_processing_lease,
     start_normalized_event_processing,
 )
-from .policies import normalize_idempotency_key_parts
+from .idempotency_policies import normalize_idempotency_key_parts
 
 pubsub_logger = logging.getLogger("pubsub_push")
 

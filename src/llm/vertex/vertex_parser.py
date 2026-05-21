@@ -36,6 +36,8 @@ def parse_json_response(response: Any) -> dict[str, Any]:
 def selector_mode_name(contract_kind: str | None = None) -> str:
     """Return the parser mode name for diagnostics."""
     normalized = (contract_kind or "geo_intake_task").strip().lower()
+    if normalized == "geo_spatial_planning_task":
+        return "geo_spatial_planning_contract_boundary_v1"
     if normalized == "geo_vision_analysis_task":
         return "geo_vision_contract_boundary_v1"
     return "geo_intake_contract_boundary_v1"

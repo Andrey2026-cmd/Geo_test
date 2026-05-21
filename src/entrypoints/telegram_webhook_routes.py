@@ -9,16 +9,16 @@ from fastapi.responses import JSONResponse
 from src.domain.normalized_ingress_event import build_ingress_rate_key
 from ..adapters.messaging.telegram.telegram_handler import normalize_telegram_update
 from ..services.pubsub.pubsub_service import publish_normalized_update
-from ..utils.log_redaction import hash_chat_id
-from .payloads import (
+from ..utils.stable_hashing import hash_chat_id
+from .ingress_payload_support import (
     IngressBodyTooLargeError,
     IngressValidationError,
-    TelegramWebhookRequest,
     parse_json_model,
     read_request_body_with_limit,
 )
-from .policies import has_valid_token
+from .token_policies import has_valid_token
 from .runtime_dependencies import ingress_global_safety_limiter, ingress_rate_limiter
+from .telegram_payloads import TelegramWebhookRequest
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
