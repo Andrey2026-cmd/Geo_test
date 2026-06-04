@@ -11,7 +11,7 @@ The system is backend-first and parcel-first:
 
 Current live contour:
 
-`Telegram -> FastAPI webhook -> backend ingress orchestration -> official QLD region resolve -> parcel fetch -> backend chunk map build/reuse -> client chunk selection -> review mode choice -> whole chunk screening OR AI fragment review OR cadastral parcel review -> imagery fetch -> vision analysis -> parcel scoring -> Google Drive artifact links -> Google Sheets export -> Telegram status/result message`
+`Telegram -> FastAPI webhook -> backend ingress orchestration -> official QLD region resolve -> parcel fetch -> backend chunk map build/reuse -> client chunk selection -> execution mode choice -> whole chunk batch screening OR direct lot_plan/address review -> imagery fetch -> vision analysis -> parcel scoring -> Google Drive artifact links -> Google Sheets export -> Telegram status/result message`
 
 Primary business result:
 - one result row per cadastral parcel, not per image fragment.
@@ -21,10 +21,10 @@ Current AI agents:
 - `geo_spatial_planning_agent` - plans chunk puzzle fragments inside the selected chunk only; region chunking remains backend-owned.
 - `geo_vision_analysis_agent` - analyzes imagery and returns parcel-level findings.
 
-Chunk selection modes are now part of the live product:
+Chunk execution modes are now part of the live product:
 - `whole_chunk` - Stage 1 screening plus Stage 2 review of candidates.
-- `ai_fragment` - direct Stage 2 review on one AI-planned fragment.
-- `cadastral_parcel` - direct Stage 2 review on one parcel/address selection.
+- `ai_fragment` - backend compatibility path for direct Stage 2 review on one selected fragment.
+- `cadastral_parcel` - direct Stage 2 review on one parcel/address selection, including multiple targets in one request.
 
 ## Architecture
 
@@ -49,7 +49,7 @@ Use these documents in this order:
 - `docs/PROJECT_WORK_REPORT.md` - factual work log of what has already been implemented.
 - `docs/GOOGLE_SHEETS_CONFIGURATION.md` - operational configuration surface in Google Sheets.
 - `docs/CLOUD_RUN_DEPLOYMENT.md` - deployment and live wiring instructions.
-- `docs/NEXT_SESSION_HANDOFF_2026-05-20.md` - latest handoff state.
+- `docs/NEXT_SESSION_HANDOFF_2026-05-21.md` - latest handoff state.
 - `docs/tz.txt` - business requirements baseline.
 
 Legacy documents intentionally retired and removed from the repo:
@@ -108,7 +108,7 @@ Agent deploy template:
 ```text
 GOOGLE_GENAI_USE_VERTEXAI=1
 GOOGLE_CLOUD_LOCATION=europe-west1
-GEO_ADK_PROJECT_ID=geoproperty-001
+GEO_ADK_PROJECT_ID=geo-project-498406
 GEO_ADK_REGION=europe-west1
 GEO_ADK_STAGING_BUCKET=gs://geoproperty-agent-staging
 GEO_INTAKE_AGENT_NAME=Geo_Intake_Agent

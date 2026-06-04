@@ -27,9 +27,9 @@ The goal of this deployment is not final full Geo-AI processing yet. The goal is
 
 Already prepared:
 
-- GCP project `geoproperty-001`.
+- GCP project `geo-project-498406`.
 - Cloud Run region `europe-west1`.
-- runtime service account `geoproperty-runtime@geoproperty-001.iam.gserviceaccount.com`.
+- runtime service account `geoproperty-runtime@geo-project-498406.iam.gserviceaccount.com`.
 - Pub/Sub topic `geo-property-tasks`.
 - Pub/Sub subscription `geo-property-tasks-sub`.
 - Firestore Native in `europe-west1`.
@@ -52,31 +52,31 @@ Example command shape:
 
 ```powershell
 gcloud run deploy geoproperty-scout-qld `
-  --project geoproperty-001 `
+  --project geo-project-498406 `
   --region europe-west1 `
   --platform managed `
-  --service-account geoproperty-runtime@geoproperty-001.iam.gserviceaccount.com `
+  --service-account geoproperty-runtime@geo-project-498406.iam.gserviceaccount.com `
   --allow-unauthenticated `
   --source . `
   --set-env-vars "ENVIRONMENT=prod" `
-  --set-env-vars "GCP_PROJECT_ID=geoproperty-001" `
-  --set-env-vars "GOOGLE_CLOUD_PROJECT=geoproperty-001" `
+  --set-env-vars "GCP_PROJECT_ID=geo-project-498406" `
+  --set-env-vars "GOOGLE_CLOUD_PROJECT=geo-project-498406" `
   --set-env-vars "MESSAGING_PROVIDER=telegram" `
   --set-env-vars "PUBSUB_TOPIC_NAME=geo-property-tasks" `
   --set-env-vars "PUBSUB_TOPIC_ID=geo-property-tasks" `
   --set-env-vars "PUBSUB_SUBSCRIPTION_ID=geo-property-tasks-sub" `
-  --set-env-vars "PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL=geoproperty-runtime@geoproperty-001.iam.gserviceaccount.com" `
+  --set-env-vars "PUBSUB_PUSH_SERVICE_ACCOUNT_EMAIL=geoproperty-runtime@geo-project-498406.iam.gserviceaccount.com" `
   --set-env-vars "LLM_PROVIDER=gemini_structured" `
   --set-env-vars "LLM_GATEWAY_MODE=live" `
-  --set-env-vars "VERTEX_PROJECT=geoproperty-001" `
+  --set-env-vars "VERTEX_PROJECT=geo-project-498406" `
   --set-env-vars "VERTEX_LOCATION=global" `
   --set-env-vars "LLM_MODEL=gemini-3.1-flash-lite" `
   --set-env-vars "VERTEX_TEXT_MODEL=gemini-3.1-flash-lite" `
   --set-env-vars "VERTEX_VISION_MODEL=gemini-3.1-pro-preview" `
-  --set-env-vars "GOOGLE_SHEETS_SPREADSHEET_ID=170r4cvvKj_8tzmEmc5-Lgo8iHWw-cWUIwWXLTR2YrHU" `
-  --set-env-vars "GOOGLE_DRIVE_OUTPUT_FOLDER_ID=1s6GG8jD80MdX-4uDvrNAI2ee68BMjjqi" `
-  --set-env-vars "GOOGLE_DRIVE_CHUNK_MAP_FOLDER_ID=1BJCuVcczehNWjUgQ5oiNpnSedeBUKGm9" `
-  --set-env-vars "ADMIN_CHAT_IDS=5860759471" `
+  --set-env-vars "GOOGLE_SHEETS_SPREADSHEET_ID=replace-with-client-spreadsheet-id" `
+  --set-env-vars "GOOGLE_DRIVE_OUTPUT_FOLDER_ID=replace-with-client-drive-folder-id" `
+  --set-env-vars "GOOGLE_DRIVE_CHUNK_MAP_FOLDER_ID=replace-with-client-chunk-map-folder-id" `
+  --set-env-vars "ADMIN_CHAT_IDS=[]" `
   --set-env-vars "QLD_ARCGIS_BASE_URL=https://spatial-gis.information.qld.gov.au/arcgis/rest/services/PlanningCadastre/LandParcelPropertyFramework/MapServer" `
   --set-env-vars "QLD_REGION_LAYER_ID=19" `
   --set-env-vars "QLD_PARCEL_LAYER_ID=4" `
@@ -97,7 +97,7 @@ Use this block for the agent-specific `.env` template and for local ADK runtime 
 ```text
 GOOGLE_GENAI_USE_VERTEXAI=1
 GOOGLE_CLOUD_LOCATION=europe-west1
-GEO_ADK_PROJECT_ID=geoproperty-001
+GEO_ADK_PROJECT_ID=geo-project-498406
 GEO_ADK_REGION=europe-west1
 GEO_ADK_STAGING_BUCKET=gs://geoproperty-agent-staging
 GEO_INTAKE_AGENT_NAME=Geo_Intake_Agent
@@ -123,7 +123,7 @@ Notes:
 
 ```powershell
 gcloud run services describe geoproperty-scout-qld `
-  --project geoproperty-001 `
+  --project geo-project-498406 `
   --region europe-west1 `
   --format "value(status.url)"
 ```

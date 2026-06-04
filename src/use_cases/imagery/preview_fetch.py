@@ -1,6 +1,8 @@
 """Imagery fetch/store helpers for parcel-aware processing."""
 from __future__ import annotations
 
+import logging
+
 from src.domain.contracts.geo_ports import ImageryProviderPort, ObjectStoragePort
 from src.domain.geo import CadastralParcel, MapFragment, RegionChunk
 from src.domain.imagery import ImageryFrame, ImageryRequest
@@ -14,6 +16,8 @@ from src.services.geo_processing.selected_chunk_preview import (
     render_selected_chunk_preview,
     render_selected_chunk_planned_fragments_preview,
 )
+
+logger = logging.getLogger(__name__)
 
 
 async def fetch_fragment_frame(
@@ -121,6 +125,15 @@ async def fetch_and_store_selected_chunk_cadastre_preview(
     frame: ImageryFrame | None = None,
 ) -> tuple[ImageryFrame, str]:
     """Fetch one selected chunk image, overlay cadastral parcels, and store it in Drive."""
+    logger.info(
+        "SELECTED_CHUNK_LOT_PLAN_PREVIEW_STARTED",
+        extra={
+            "job_id": job_id,
+            "chunk_id": chunk.chunk_id,
+            "chunk_index": chunk.chunk_index,
+            "parcel_count": len(parcels),
+        },
+    )
     frame = frame or await fetch_fragment_frame(fragment=fragment, imagery_provider=imagery_provider)
     preview_bytes = render_selected_chunk_cadastre_preview(frame=frame, chunk=chunk, parcels=parcels)
     preview_frame = frame.model_copy(
@@ -136,6 +149,16 @@ async def fetch_and_store_selected_chunk_cadastre_preview(
         ),
         content=preview_frame.image_bytes,
         content_type=preview_frame.content_type,
+    )
+    logger.info(
+        "SELECTED_CHUNK_LOT_PLAN_PREVIEW_UPLOADED",
+        extra={
+            "job_id": job_id,
+            "chunk_id": chunk.chunk_id,
+            "chunk_index": chunk.chunk_index,
+            "parcel_count": len(parcels),
+            "artifact_link": artifact_link,
+        },
     )
     return preview_frame, artifact_link
 

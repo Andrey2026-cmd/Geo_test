@@ -14,6 +14,8 @@ from src.domain.contracts.geo_ports import ObjectStoragePort
 _DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 _UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
 _FILES_URL = "https://www.googleapis.com/drive/v3/files?supportsAllDrives=true"
+_FILE_URL = "https://www.googleapis.com/drive/v3/files/{file_id}"
+_MEDIA_UPDATE_URL = "https://www.googleapis.com/upload/drive/v3/files/{file_id}?uploadType=media&supportsAllDrives=true"
 _FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
 
 
@@ -41,6 +43,34 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
                 base_folder_id=base_folder_id,
                 path=path,
             )
+            existing_file_id = await self._find_existing_file(
+                client=client,
+                token=token,
+                parent_id=folder_id,
+                file_name=file_name,
+            )
+            if existing_file_id:
+                response = await client.patch(
+                    _MEDIA_UPDATE_URL.format(file_id=existing_file_id),
+                    content=content,
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Content-Type": content_type,
+                    },
+                )
+                response.raise_for_status()
+                metadata_response = await client.get(
+                    _FILE_URL.format(file_id=existing_file_id),
+                    params={
+                        "supportsAllDrives": True,
+                        "fields": "id,webViewLink",
+                    },
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                metadata_response.raise_for_status()
+                payload = metadata_response.json()
+                return str(payload.get("webViewLink") or f"https://drive.google.com/file/d/{existing_file_id}/view")
+
             metadata = {"name": file_name, "parents": [folder_id]}
             body = self._build_multipart_body(
                 boundary=boundary,
@@ -63,6 +93,33 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
         if not file_id:
             raise ValueError("Google Drive upload response is missing file id")
         return str(payload.get("webViewLink") or f"https://drive.google.com/file/d/{file_id}/view")
+
+    async def _find_existing_file(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        token: str,
+        parent_id: str,
+        file_name: str,
+    ) -> str | None:
+        """Return an existing file id for the target path so retries update instead of duplicate."""
+        escaped_name = file_name.replace("\\", "\\\\").replace("'", "\\'")
+        escaped_parent = parent_id.replace("\\", "\\\\").replace("'", "\\'")
+        query = f"name = '{escaped_name}' and '{escaped_parent}' in parents and trashed = false"
+        response = await client.get(
+            _FILES_URL,
+            params=self._shared_drive_list_params(
+                q=query,
+                fields="files(id,name,webViewLink)",
+                pageSize=1,
+            ),
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+        files = list(response.json().get("files") or [])
+        if not files:
+            return None
+        return str(files[0].get("id") or "").strip() or None
 
     @staticmethod
     def _build_file_name(path: str) -> str:
@@ -109,7 +166,11 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
         )
         search_response = await client.get(
             _FILES_URL,
-            params={"q": query, "fields": "files(id,name)", "pageSize": 1},
+            params=self._shared_drive_list_params(
+                q=query,
+                fields="files(id,name)",
+                pageSize=1,
+            ),
             headers={"Authorization": f"Bearer {token}"},
         )
         search_response.raise_for_status()
@@ -135,6 +196,17 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
             if dedicated:
                 return dedicated
         return str(self._settings.google_drive_output_folder_id or "").strip()
+
+    @staticmethod
+    def _shared_drive_list_params(**extra: object) -> dict[str, object]:
+        """Return Drive list params that work for both My Drive and shared drives."""
+        params: dict[str, object] = {
+            "includeItemsFromAllDrives": True,
+            "supportsAllDrives": True,
+            "corpora": "allDrives",
+        }
+        params.update(extra)
+        return params
 
     @staticmethod
     def _build_multipart_body(

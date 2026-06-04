@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.adapters.spreadsheets.google_sheets.result_exporter import GoogleSheetsResultExporter
-from src.domain.jobs import ChunkReviewRow, FragmentReviewRow, ParcelReviewRow, ResultRow
+from src.domain.jobs import ChunkReviewRow, FragmentReviewRow, ParcelReviewRow, ResultRow, SelectedChunkLotPlanRow
 
 
 class _FakeCredentials:
@@ -227,3 +227,38 @@ async def test_review_mode_exports_route_rows_to_dedicated_tabs(monkeypatch):
     assert any("job-1|whole_chunk|chunk-1|fragment-1" in str(call[2].get("json", {})) for call in _FakeAsyncClient.calls)
     assert any("job-1|ai_fragment|1|fragment-1" in str(call[2].get("json", {})) for call in _FakeAsyncClient.calls)
     assert any("job-1|cadastral_parcel|parcel-1" in str(call[2].get("json", {})) for call in _FakeAsyncClient.calls)
+
+
+@pytest.mark.asyncio
+async def test_selected_chunk_lot_plan_exports_to_dedicated_tab(monkeypatch):
+    monkeypatch.setattr(
+        "src.adapters.spreadsheets.google_sheets.result_exporter.google.auth.default",
+        lambda scopes: (_FakeCredentials(), "geoproperty-001"),
+    )
+    monkeypatch.setattr("src.adapters.spreadsheets.google_sheets.result_exporter.httpx.AsyncClient", _FakeAsyncClient)
+    _FakeAsyncClient.calls = []
+    _FakeAsyncClient.values_by_range = {
+        "SelectedChunkLotPlans!A1:O1": [[]],
+        "SelectedChunkLotPlans!A:O": [["region_name", "chunk", "parcel_no", "lot_plan", "address_text", "parcel_id", "status", "priority", "stage1_score", "stage1_confidence", "stage2_result", "drive_image_link", "sheet_link", "notes", "idempotency_key"]],
+    }
+    _FakeAsyncClient.sheet_names = []
+    exporter = GoogleSheetsResultExporter(settings=SimpleNamespace(google_sheets_spreadsheet_id="sheet-id"))
+
+    await exporter.append_or_update_selected_chunk_lot_plan_rows(
+        [
+            SelectedChunkLotPlanRow(
+                region_name="Carrara",
+                chunk="15",
+                parcel_no=1,
+                lot_plan="1RP100001",
+                address_text="12 Riverwalk Drive, Carrara",
+                parcel_id="parcel-1",
+                drive_image_link="https://drive/source",
+                idempotency_key="job-1|selected_chunk_lot_plan|chunk-15|parcel-1",
+            )
+        ]
+    )
+
+    assert any("SelectedChunkLotPlans" in call[1] for call in _FakeAsyncClient.calls)
+    assert any("SelectedChunkLotPlans!A:O:append" in call[1] for call in _FakeAsyncClient.calls)
+    assert any("job-1|selected_chunk_lot_plan|chunk-15|parcel-1" in str(call[2].get("json", {})) for call in _FakeAsyncClient.calls)

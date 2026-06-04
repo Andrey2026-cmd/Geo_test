@@ -105,7 +105,7 @@ def test_build_result_rows_keeps_no_action_rows_for_analyzed_parcels():
     assert rows[0].candidate_decision == "отсеян на этапе 1"
     assert rows[0].candidate_reason == "На этапе 1 участок не отобран: подтвержденные сигналы проблемности не обнаружены"
     assert rows[0].reason == "Подтвержденные признаки не обнаружены"
-    assert rows[0].coordinates == "n/a"
+    assert rows[0].coordinates == "н/д"
 
 
 def test_build_result_rows_localizes_customer_facing_values_to_russian():

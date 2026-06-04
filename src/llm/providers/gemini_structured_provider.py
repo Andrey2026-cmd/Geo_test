@@ -69,6 +69,7 @@ class GeminiStructuredProvider:
                 extra={
                     "provider": self.provider_name,
                     "model": self.model,
+                    "task": request.task,
                     "response_schema_attached": True,
                     "response_mime_type": response_mime_type,
                     "timeout_s": timeout_s,
@@ -113,14 +114,22 @@ class GeminiStructuredProvider:
                 },
             )
         except Exception as exc:  # noqa: BLE001
+            error_result = self._classify_exception(exc=exc, started=started, retry_count=retry_count, model=self.model)
             logger.exception(
                 "GEMINI_STRUCTURED_PROVIDER_ERROR",
                 extra={
                     "provider": self.provider_name,
                     "model": self.model,
+                    "task": request.task,
+                    "retry_count": retry_count,
+                    "exception_class": type(exc).__name__,
+                    "error_type": error_result.error.type if error_result.error else "unknown",
+                    "retriable": bool(getattr(error_result.error, "retriable", False)) if error_result.error else False,
+                    "http_status": getattr(error_result.error, "http_status", None) if error_result.error else None,
+                    "error_summary": getattr(error_result.error, "message_redacted", str(exc)[:200]) if error_result.error else str(exc)[:200],
                 },
             )
-            return self._classify_exception(exc=exc, started=started, retry_count=retry_count, model=self.model)
+            return error_result
 
     def _invoke_model(
         self,

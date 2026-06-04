@@ -28,6 +28,7 @@ from src.services.geo_processing.messaging import send_message_safely
 from src.use_cases.geo_intake import classify_confirmation_reply
 from src.use_cases.task_status import (
     build_chunk_map_ready_message,
+    build_chunk_selection_keyboard,
     build_chunk_processing_started_message,
     build_region_received_message,
     build_task_confirmed_message,
@@ -205,7 +206,6 @@ async def handle_confirmation_reply(
             scoring_settings_provider=scoring_settings_provider,
             result_export_settings_provider=result_export_settings_provider,
             result_exporter=result_exporter,
-            spatial_planning_agent=spatial_planning_agent,
             task_repository=task_repository,
             messaging_channel=messaging_channel,
             clock=clock,
@@ -226,6 +226,7 @@ async def handle_confirmation_reply(
         clock=clock,
         chat_id=job.chat_id,
         text=build_chunk_map_ready_message(confirmed_job, language=language),
+        reply_markup=build_chunk_selection_keyboard(language=language),
         context="chunk_map_ready_message",
         job=confirmed_job,
     )

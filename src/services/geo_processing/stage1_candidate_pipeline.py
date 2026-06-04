@@ -11,12 +11,13 @@ from src.domain.contracts.geo_ports import ObjectStoragePort, ResultExporterPort
 from src.domain.geo import CadastralParcel, MapFragment
 from src.domain.jobs import Stage1CandidateRow
 from src.domain.scoring import ScoringResult
+from src.services.geo_processing.artifact_paths import build_stage1_candidate_artifact_path
 
 logger = logging.getLogger(__name__)
 
 _SHEETS_WRITE_BATCH_SIZE = 10
 _DRIVE_UPLOAD_CONCURRENCY = 3
-_STAGE1_BATCH_SIZE = 24
+_STAGE1_BATCH_SIZE = 1
 
 
 @dataclass(slots=True)
@@ -43,7 +44,7 @@ class Stage1UploadResult:
 
 
 def stage1_batch_size() -> int:
-    """Return the backend batch size used for Stage 1 fragment execution."""
+    """Return the number of Stage 1 parcel-batch fragments executed per conveyor batch."""
     return _STAGE1_BATCH_SIZE
 
 
@@ -190,6 +191,8 @@ class DriveUploadQueue:
         self,
         *,
         job_id: str,
+        region_name: str,
+        chunk_index: int | None,
         fragment: MapFragment,
         frame_image_bytes: bytes,
         content_type: str,
@@ -199,6 +202,8 @@ class DriveUploadQueue:
         task = asyncio.create_task(
             self._run_upload(
                 job_id=job_id,
+                region_name=region_name,
+                chunk_index=chunk_index,
                 fragment=fragment,
                 frame_image_bytes=frame_image_bytes,
                 content_type=content_type,
@@ -228,6 +233,8 @@ class DriveUploadQueue:
         self,
         *,
         job_id: str,
+        region_name: str,
+        chunk_index: int | None,
         fragment: MapFragment,
         frame_image_bytes: bytes,
         content_type: str,
@@ -247,7 +254,11 @@ class DriveUploadQueue:
         try:
             async with self._semaphore:
                 link = await self._object_storage.store_bytes(
-                    path=f"jobs/{job_id}/screening/{fragment.fragment_id}.jpg",
+                    path=build_stage1_candidate_artifact_path(
+                        region_name=region_name,
+                        chunk_index=chunk_index,
+                        fragment_id=fragment.fragment_id,
+                    ),
                     content=frame_image_bytes,
                     content_type=content_type,
                 )

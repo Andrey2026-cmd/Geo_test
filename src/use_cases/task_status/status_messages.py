@@ -3,20 +3,25 @@ from __future__ import annotations
 
 from src.domain.geo import RegionChunkMap
 from src.domain.jobs import ProcessingJob
+from src.use_cases.task_status.main_menu_messages import MAIN_MENU_CHUNK_EN, MAIN_MENU_CHUNK_RU
 
-_MENU_AREA_RU = "Область"
+_MENU_AREA_RU = "????"
 _MENU_FRAGMENT_RU = "Фрагмент"
-_MENU_CADASTRE_RU = "Кадастровый адрес"
+_MENU_CADASTRE_RU = "Проверить lot/plan"
 _MENU_BACK_RU = "Возврат"
+_MENU_SELECT_CHUNK_RU = "Выбрать чанк"
 
-_MENU_AREA_EN = "Area"
+_MENU_AREA_EN = "Chunk"
 _MENU_FRAGMENT_EN = "Fragment"
-_MENU_CADASTRE_EN = "Cadastral Address"
+_MENU_CADASTRE_EN = "Check Lot/Plan"
 _MENU_BACK_EN = "Back"
+_MENU_SELECT_CHUNK_EN = "Choose Chunk"
 _MENU_RETRY_BATCH_RU = "Повторить батч"
 _MENU_RETRY_BATCH_EN = "Retry Batch"
 _MENU_RESTART_CHUNK_RU = "Перезапустить chunk"
 _MENU_RESTART_CHUNK_EN = "Restart Chunk"
+_MENU_WHOLE_CHUNK_REVIEW_RU = "Проверить весь чанк"
+_MENU_WHOLE_CHUNK_REVIEW_EN = "Check Whole Chunk"
 
 
 def _lang(language: str | None) -> str:
@@ -122,7 +127,7 @@ def build_chunk_map_ready_message(job: ProcessingJob, *, language: str = "ru") -
             lines.append(f"Chunk count: {job.chunk_count}")
         if job.chunk_map_link:
             lines.append(f"Chunk map: {job.chunk_map_link}")
-        lines.append("Reply with a chunk number, then choose a review mode: whole chunk / AI fragment / parcel")
+        lines.append("Reply with a chunk number, then choose a review mode: whole chunk / lot-plan / address")
         return "\n".join(lines)
 
     lines = [
@@ -190,8 +195,8 @@ def build_chunk_processing_started_message(job: ProcessingJob, *, language: str 
             f"Chunks: {chunk_text}",
             f"Current status: {job.status}",
         ]
-        if job.total_fragments is not None:
-            lines.append(f"Total fragments: {job.total_fragments}")
+        if job.stage1_total_parcel_count is not None:
+            lines.append(f"Total lot/plans: {job.stage1_total_parcel_count}")
         if job.batch_size is not None:
             lines.append(f"Batch size: {job.batch_size}")
         if job.total_batches is not None:
@@ -204,12 +209,68 @@ def build_chunk_processing_started_message(job: ProcessingJob, *, language: str 
         f"Чанки: {chunk_text}",
         f"Текущий статус: {job.status}",
     ]
-    if job.total_fragments is not None:
-        lines.append(f"Всего фрагментов: {job.total_fragments}")
+    if job.stage1_total_parcel_count is not None:
+        lines.append(f"Всего lot/plan: {job.stage1_total_parcel_count}")
     if job.batch_size is not None:
         lines.append(f"Размер батча: {job.batch_size}")
     if job.total_batches is not None:
         lines.append(f"Всего батчей: {job.total_batches}")
+    return "\n".join(lines)
+
+
+def build_chunk_batch_progress_message(job: ProcessingJob, *, language: str = "ru") -> str:
+    """Return a human-readable batch progress update for whole-chunk conveyor execution."""
+    completed_batches_text = "-"
+    if job.completed_batches is not None and job.total_batches is not None:
+        completed_batches_text = f"{job.completed_batches}/{job.total_batches}"
+
+    if _lang(language) == "en":
+        lines = [
+            "Chunk batch progress.",
+            f"Job ID: {job.job_id}",
+            f"Region: {job.selected_region_name}",
+            f"Chunk: {', '.join(str(item) for item in job.selected_chunk_ids) or '-'}",
+            f"Completed batches: {completed_batches_text}",
+            f"Current status: {job.batch_run_status or job.status}",
+        ]
+        if job.stage1_current_batch_parcel_count is not None:
+            lines.append(f"Lot/plans in batch: {job.stage1_current_batch_parcel_count}")
+        if job.stage1_processed_parcel_count is not None and job.stage1_total_parcel_count is not None:
+            lines.append(
+                f"Processed lot/plans: {job.stage1_processed_parcel_count}/{job.stage1_total_parcel_count}"
+            )
+        if job.stage1_last_batch_candidate_count is not None:
+            lines.append(f"Candidates in batch: {job.stage1_last_batch_candidate_count}")
+        if job.stage1_candidate_count is not None:
+            lines.append(f"Candidates total: {job.stage1_candidate_count}")
+        if job.stage2_review_count is not None:
+            lines.append(f"Stage 2 reviewed parcels: {job.stage2_review_count}")
+        if job.failed_batch_index is not None:
+            lines.append(f"Failed batch: {job.failed_batch_index}")
+        return "\n".join(lines)
+
+    lines = [
+        "Прогресс обработки чанка.",
+        f"Job ID: {job.job_id}",
+        f"Район: {job.selected_region_name}",
+        f"Чанк: {', '.join(str(item) for item in job.selected_chunk_ids) or '-'}",
+        f"Завершено батчей: {completed_batches_text}",
+        f"Текущий статус: {job.batch_run_status or job.status}",
+    ]
+    if job.stage1_current_batch_parcel_count is not None:
+        lines.append(f"Лот/планов в батче: {job.stage1_current_batch_parcel_count}")
+    if job.stage1_processed_parcel_count is not None and job.stage1_total_parcel_count is not None:
+        lines.append(
+            f"Обработано lot/plan: {job.stage1_processed_parcel_count}/{job.stage1_total_parcel_count}"
+        )
+    if job.stage1_last_batch_candidate_count is not None:
+        lines.append(f"Кандидатов в батче: {job.stage1_last_batch_candidate_count}")
+    if job.stage1_candidate_count is not None:
+        lines.append(f"Кандидатов всего: {job.stage1_candidate_count}")
+    if job.stage2_review_count is not None:
+        lines.append(f"Проверено на stage 2: {job.stage2_review_count}")
+    if job.failed_batch_index is not None:
+        lines.append(f"Проблемный батч: {job.failed_batch_index}")
     return "\n".join(lines)
 
 
@@ -227,10 +288,10 @@ def build_task_confirmed_message(job: ProcessingJob, *, language: str = "ru") ->
         ]
         if job.parcel_count is not None:
             lines.append(f"Parcels in region: {job.parcel_count}")
-        if job.stage1_puzzle_fragment_count is not None:
-            lines.append(f"Stage 1 puzzle fragments: {job.stage1_puzzle_fragment_count}")
-        if job.fragment_count is not None:
-            lines.append(f"Stage 1 fragments processed: {job.fragment_count}")
+        if job.stage1_total_parcel_count is not None:
+            lines.append(f"Stage 1 lot/plans: {job.stage1_total_parcel_count}")
+        if job.stage1_processed_parcel_count is not None:
+            lines.append(f"Stage 1 processed lot/plans: {job.stage1_processed_parcel_count}")
         if job.stage1_planning_image_link:
             lines.append(f"Stage 1 planning image: {job.stage1_planning_image_link}")
         if job.stage1_candidate_count is not None:
@@ -258,10 +319,10 @@ def build_task_confirmed_message(job: ProcessingJob, *, language: str = "ru") ->
     ]
     if job.parcel_count is not None:
         lines.append(f"Участков в районе: {job.parcel_count}")
-    if job.stage1_puzzle_fragment_count is not None:
-        lines.append(f"Фрагментов planning stage 1: {job.stage1_puzzle_fragment_count}")
-    if job.fragment_count is not None:
-        lines.append(f"Фрагментов stage 1: {job.fragment_count}")
+    if job.stage1_total_parcel_count is not None:
+        lines.append(f"Лот/планов stage 1: {job.stage1_total_parcel_count}")
+    if job.stage1_processed_parcel_count is not None:
+        lines.append(f"Обработано lot/plan stage 1: {job.stage1_processed_parcel_count}")
     if job.stage1_planning_image_link:
         lines.append(f"Картинка разбивки stage 1: {job.stage1_planning_image_link}")
     if job.stage1_candidate_count is not None:
@@ -285,13 +346,13 @@ def build_review_mode_keyboard(*, language: str = "ru") -> dict[str, object]:
     """Return the main review-mode selection keyboard."""
     if _lang(language) == "en":
         rows = [
-            [{"text": _MENU_AREA_EN}, {"text": _MENU_FRAGMENT_EN}],
+            [{"text": _MENU_WHOLE_CHUNK_REVIEW_EN}],
             [{"text": _MENU_CADASTRE_EN}],
             [{"text": _MENU_BACK_EN}],
         ]
     else:
         rows = [
-            [{"text": _MENU_AREA_RU}, {"text": _MENU_FRAGMENT_RU}],
+            [{"text": _MENU_WHOLE_CHUNK_REVIEW_RU}],
             [{"text": _MENU_CADASTRE_RU}],
             [{"text": _MENU_BACK_RU}],
         ]
@@ -307,6 +368,25 @@ def build_return_only_keyboard(*, language: str = "ru") -> dict[str, object]:
     text = _MENU_BACK_EN if _lang(language) == "en" else _MENU_BACK_RU
     return {
         "keyboard": [[{"text": text}]],
+        "resize_keyboard": True,
+        "one_time_keyboard": False,
+    }
+
+
+def build_chunk_selection_keyboard(*, language: str = "ru") -> dict[str, object]:
+    """Return the keyboard shown after the region chunk map is ready."""
+    if _lang(language) == "en":
+        rows = [
+            [{"text": _MENU_SELECT_CHUNK_EN}],
+            [{"text": _MENU_BACK_EN}],
+        ]
+    else:
+        rows = [
+            [{"text": _MENU_SELECT_CHUNK_RU}],
+            [{"text": _MENU_BACK_RU}],
+        ]
+    return {
+        "keyboard": rows,
         "resize_keyboard": True,
         "one_time_keyboard": False,
     }
@@ -365,10 +445,10 @@ def build_status_message(job: ProcessingJob | None, *, language: str = "ru") -> 
             lines.append(f"Stage 1 planning image: {job.stage1_planning_image_link}")
         if job.parcel_count is not None:
             lines.append(f"Parcel count: {job.parcel_count}")
-        if job.stage1_puzzle_fragment_count is not None:
-            lines.append(f"Stage 1 puzzle fragments: {job.stage1_puzzle_fragment_count}")
-        if job.fragment_count is not None:
-            lines.append(f"Stage 1 fragment count: {job.fragment_count}")
+        if job.stage1_total_parcel_count is not None:
+            lines.append(f"Stage 1 lot/plans: {job.stage1_total_parcel_count}")
+        if job.stage1_processed_parcel_count is not None:
+            lines.append(f"Stage 1 processed lot/plans: {job.stage1_processed_parcel_count}")
         if job.stage1_candidate_count is not None:
             lines.append(f"Stage 1 candidates: {job.stage1_candidate_count}")
         if job.stage2_review_count is not None:
@@ -400,10 +480,10 @@ def build_status_message(job: ProcessingJob | None, *, language: str = "ru") -> 
         lines.append(f"Картинка разбивки stage 1: {job.stage1_planning_image_link}")
     if job.parcel_count is not None:
         lines.append(f"Количество участков: {job.parcel_count}")
-    if job.stage1_puzzle_fragment_count is not None:
-        lines.append(f"Фрагментов planning stage 1: {job.stage1_puzzle_fragment_count}")
-    if job.fragment_count is not None:
-        lines.append(f"Фрагментов stage 1: {job.fragment_count}")
+    if job.stage1_total_parcel_count is not None:
+        lines.append(f"Лот/планов stage 1: {job.stage1_total_parcel_count}")
+    if job.stage1_processed_parcel_count is not None:
+        lines.append(f"Обработано lot/plan stage 1: {job.stage1_processed_parcel_count}")
     if job.stage1_candidate_count is not None:
         lines.append(f"Кандидатов stage 1: {job.stage1_candidate_count}")
     if job.stage2_review_count is not None:
@@ -437,8 +517,8 @@ def build_result_message(job: ProcessingJob | None, *, language: str = "ru") -> 
                 lines.append(f"Stage 1 candidates: {job.stage1_candidate_count}")
             if job.stage2_review_count is not None:
                 lines.append(f"Stage 2 reviewed parcels: {job.stage2_review_count}")
-            if job.stage1_puzzle_fragment_count is not None:
-                lines.append(f"Stage 1 puzzle fragments: {job.stage1_puzzle_fragment_count}")
+            if job.stage1_total_parcel_count is not None:
+                lines.append(f"Stage 1 lot/plans: {job.stage1_total_parcel_count}")
             return "\n".join(lines)
 
         lines = [
@@ -450,8 +530,8 @@ def build_result_message(job: ProcessingJob | None, *, language: str = "ru") -> 
             lines.append(f"Кандидатов этапа 1: {job.stage1_candidate_count}")
         if job.stage2_review_count is not None:
             lines.append(f"Проверено на этапе 2: {job.stage2_review_count}")
-        if job.stage1_puzzle_fragment_count is not None:
-            lines.append(f"Фрагментов puzzle stage 1: {job.stage1_puzzle_fragment_count}")
+        if job.stage1_total_parcel_count is not None:
+            lines.append(f"Лот/планов stage 1: {job.stage1_total_parcel_count}")
         return "\n".join(lines)
 
     if _lang(language) == "en":
@@ -470,3 +550,4 @@ def build_result_message(job: ProcessingJob | None, *, language: str = "ru") -> 
             f"Текущий статус: {job.status}",
         ]
     )
+

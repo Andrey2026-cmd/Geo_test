@@ -12,6 +12,7 @@ from src.domain.jobs import (
     ChunkReviewRow,
     FragmentReviewRow,
     ParcelReviewRow,
+    SelectedChunkLotPlanRow,
     ResultRow,
     Stage1CandidateRow,
     Stage2ReviewRow,
@@ -171,6 +172,25 @@ _PARCEL_REVIEW_HEADERS = [
     "idempotency_key",
 ]
 
+_SELECTED_CHUNK_LOT_PLAN_SHEET = "SelectedChunkLotPlans"
+_SELECTED_CHUNK_LOT_PLAN_HEADERS = [
+    "region_name",
+    "chunk",
+    "parcel_no",
+    "lot_plan",
+    "address_text",
+    "parcel_id",
+    "status",
+    "priority",
+    "stage1_score",
+    "stage1_confidence",
+    "stage2_result",
+    "drive_image_link",
+    "sheet_link",
+    "notes",
+    "idempotency_key",
+]
+
 
 class GoogleSheetsResultExporter(ResultExporterPort):
     """Append parcel-level rows into Google Sheets result tabs."""
@@ -321,6 +341,18 @@ class GoogleSheetsResultExporter(ResultExporterPort):
             idempotency_column=_PARCEL_REVIEW_HEADERS.index("idempotency_key"),
         )
 
+    async def append_or_update_selected_chunk_lot_plan_rows(self, rows: list[SelectedChunkLotPlanRow]) -> None:
+        resolved_rows = [
+            row if str(row.sheet_link or "").strip() else row.model_copy(update={"sheet_link": self._spreadsheet_url()})
+            for row in rows
+        ]
+        await self._append_or_update_review_rows(
+            sheet_name=_SELECTED_CHUNK_LOT_PLAN_SHEET,
+            headers=_SELECTED_CHUNK_LOT_PLAN_HEADERS,
+            row_values=list(_selected_chunk_lot_plan_rows_to_values(resolved_rows)),
+            idempotency_column=_SELECTED_CHUNK_LOT_PLAN_HEADERS.index("idempotency_key"),
+        )
+
     async def _append_rows(
         self,
         *,
@@ -424,6 +456,9 @@ class GoogleSheetsResultExporter(ResultExporterPort):
         if not spreadsheet_id:
             raise ValueError("Google Sheets spreadsheet id is not configured")
         return spreadsheet_id
+
+    def _spreadsheet_url(self) -> str:
+        return f"https://docs.google.com/spreadsheets/d/{self._spreadsheet_id()}"
 
     async def _ensure_sheet_and_headers(
         self,
@@ -709,6 +744,29 @@ def _parcel_review_rows_to_values(rows: Iterable[ParcelReviewRow]) -> Iterable[l
             row.annotated_image_link or "",
             row.status,
             row.error_message,
+            row.idempotency_key,
+        ]
+
+
+def _selected_chunk_lot_plan_rows_to_values(
+    rows: Iterable[SelectedChunkLotPlanRow],
+) -> Iterable[list[str | int | float]]:
+    for row in rows:
+        yield [
+            row.region_name,
+            row.chunk,
+            row.parcel_no,
+            row.lot_plan,
+            row.address_text,
+            row.parcel_id,
+            row.status,
+            row.priority,
+            row.stage1_score if row.stage1_score is not None else "",
+            row.stage1_confidence if row.stage1_confidence is not None else "",
+            row.stage2_result,
+            row.drive_image_link or "",
+            row.sheet_link or "",
+            row.notes,
             row.idempotency_key,
         ]
 

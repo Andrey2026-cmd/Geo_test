@@ -147,6 +147,7 @@ def test_fragment_review_row_builder_separates_all_and_affected_addresses():
         source_image_link="https://drive/chunk",
         detailed_review_image_link="https://drive/detail",
         annotated_image_link="https://drive/annotated",
+        export_language="en",
     )
 
     assert row.cadastral_addresses == "12 Riverwalk Drive, Carrara\n14 Riverwalk Drive, Carrara"
@@ -183,13 +184,23 @@ def test_parcel_review_row_builder_includes_address_coordinates_score_and_certai
             uncertainty_comment="AI sees likely evidence.",
             confidence=0.82,
         ),
+        parcel_findings=[
+            VisionFinding(
+                parcel_id="parcel-1",
+                feature=VisionFeature(feature_key="green_pool", feature_label="Green pool", category="pool"),
+                confidence=0.82,
+                evidence_description="Pool appears green.",
+                image_zone=ImageZone(zone_type="bbox", x=10, y=20, width=30, height=40),
+            )
+        ],
         source_image_link="https://drive/chunk",
         detailed_review_image_link="https://drive/detail",
         annotated_image_link="https://drive/annotated",
+        export_language="en",
     )
 
     assert row.address_text == "12 Riverwalk Drive, Carrara"
     assert row.coordinates == "-28.010500,153.360500"
     assert row.ai_score == 30
     assert row.ai_confidence == 0.82
-    assert row.ai_certainty == "probable_sign"
+    assert row.ai_certainty == "probable sign"

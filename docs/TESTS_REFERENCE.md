@@ -76,6 +76,7 @@ tests/
 |-- test_rate_limiter.py
 |-- test_result_row_builder.py
 |-- test_review_result_row_builder.py
+|-- test_lot_plan_batch_architecture.py
 |-- test_runtime_container.py
 |-- test_region_chunk_planning.py
 |-- test_selected_chunk_preview.py
@@ -150,11 +151,19 @@ These tests protect the active backend execution contour:
 - failed whole-chunk recovery commands:
   - `retry batch`
   - `restart chunk`
+- whole-chunk batch-progress messaging after each completed batch;
+- execution-focused chunk menu behavior after chunk selection;
+- lot_plan multi-target direct review parsing.
 
 `test_two_stage_region_pipeline.py` now also protects:
 - batched Stage 1 execution;
 - incremental per-batch progress checkpoints;
 - resume from failed batch without re-running earlier completed batches.
+
+`test_task_status_messages.py` now also protects:
+- batch progress message wording;
+- lot/plan terminology in status and completion messages;
+- failed-batch recovery keyboard wording.
 
 ### Domain and use-case behavior
 
@@ -174,6 +183,12 @@ These tests protect pure or mostly pure backend decisions:
 `test_qld_arcgis_parcel_provider.py` now covers both:
 - region-scoped parcel fetch by official locality;
 - global direct parcel lookup by parcel id / lot-plan / address.
+
+`test_lot_plan_batch_architecture.py` now protects:
+- stable backend parcel ordering by lot_plan;
+- deterministic Stage 1 batch grouping;
+- multi-target parcel resolution inside a selected chunk;
+- Telegram review-menu shape after chunk selection.
 
 ### Agent and LLM boundaries
 

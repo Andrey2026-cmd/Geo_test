@@ -17,9 +17,13 @@ from src.domain.geo import CadastralParcel, MapFragment
 from src.domain.jobs import ProcessingJob, TaskError
 from src.domain.scoring import ScoringResult, Stage2ReviewResult
 from src.use_cases.annotation import build_annotation_objects
-from src.use_cases.imagery import fetch_and_store_fragment_preview
+from src.use_cases.imagery import fetch_fragment_frame
 from src.use_cases.result_export import build_fragment_review_row, build_parcel_review_row
 from src.use_cases.scoring import evaluate_stage2_review, score_parcel_findings
+from src.services.geo_processing.artifact_paths import (
+    build_direct_review_fragment_artifact_path,
+    build_direct_review_parcel_artifact_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +59,7 @@ async def run_direct_stage2_review_pipeline(
             "updated_at": now_iso,
         }
     )
-    await result_export_settings_provider.load_language()
+    export_language = await result_export_settings_provider.load_language()
     scoring_config = await scoring_settings_provider.load_config()
     started_at = time.perf_counter()
     logger.info(
@@ -70,23 +74,9 @@ async def run_direct_stage2_review_pipeline(
     )
 
     try:
-        frame, artifact_link = await fetch_and_store_fragment_preview(
-            job_id=job.job_id,
+        frame = await fetch_fragment_frame(
             fragment=review_fragment,
             imagery_provider=imagery_provider,
-            object_storage=object_storage,
-            folder=_build_direct_review_artifact_folder(
-                region_name=region_name,
-                selection_mode=selection_mode or job.selection_mode,
-            ),
-            artifact_name=_build_direct_review_artifact_name(
-                region_name=region_name,
-                chunk_index=job.selected_chunk_ids[0] if job.selected_chunk_ids else None,
-                selection_mode=selection_mode or job.selection_mode,
-                selected_fragment_index=job.selected_fragment_index,
-                selected_parcel_id=job.selected_parcel_id,
-            ),
-            absolute_folder=True,
         )
     except Exception as exc:
         updated_job = _append_error(
@@ -113,20 +103,30 @@ async def run_direct_stage2_review_pipeline(
                 "finding_count": len(findings),
             },
         )
+        artifact_bytes = frame.image_bytes
+        artifact_content_type = frame.content_type
         annotated_fragment_link: str | None = None
         if findings:
             annotation_bytes = await image_annotator.annotate(
                 frame,
                 build_annotation_objects(findings=findings),
             )
-            annotated_fragment_link = await object_storage.store_bytes(
-                path=(
-                    f"{_build_direct_review_artifact_folder(region_name=region_name, selection_mode=selection_mode or job.selection_mode)}/"
-                    f"{_build_direct_review_annotated_artifact_name(region_name=region_name, chunk_index=job.selected_chunk_ids[0] if job.selected_chunk_ids else None, selection_mode=selection_mode or job.selection_mode, selected_fragment_index=job.selected_fragment_index, selected_parcel_id=job.selected_parcel_id)}"
-                ),
-                content=annotation_bytes,
-                content_type="image/jpeg",
-            )
+            artifact_bytes = annotation_bytes
+            artifact_content_type = "image/jpeg"
+        artifact_link = await object_storage.store_bytes(
+            path=_build_processed_artifact_path(
+                region_name=region_name,
+                chunk_index=job.selected_chunk_ids[0] if job.selected_chunk_ids else None,
+                selection_mode=selection_mode or job.selection_mode,
+                selected_fragment_index=job.selected_fragment_index,
+                selected_parcel_id=job.selected_parcel_id,
+                review_fragment=review_fragment,
+            ),
+            content=artifact_bytes,
+            content_type=artifact_content_type,
+        )
+        if findings:
+            annotated_fragment_link = artifact_link
         for parcel_id in review_fragment.analysis_parcel_ids:
             target_findings = [finding for finding in findings if finding.parcel_id == parcel_id]
             scoring_results.append(
@@ -162,6 +162,7 @@ async def run_direct_stage2_review_pipeline(
                 source_image_link=source_image_link,
                 detailed_review_image_link=artifact_link,
                 annotated_image_link=annotated_fragment_link,
+                export_language=export_language,
             )
             await result_exporter.append_or_update_fragment_review_rows([fragment_row])
             exported_row_count = 1
@@ -172,6 +173,7 @@ async def run_direct_stage2_review_pipeline(
             if not job.selected_parcel_id or job.selected_parcel_id not in parcels_by_id:
                 raise ValueError("Selected parcel id is missing for cadastral parcel review export")
             parcel_id = job.selected_parcel_id
+            parcel_findings = [finding for finding in findings if finding.parcel_id == parcel_id]
             parcel_row = build_parcel_review_row(
                 processed_at=now_iso,
                 job_id=job.job_id,
@@ -181,13 +183,17 @@ async def run_direct_stage2_review_pipeline(
                 parcel=parcels_by_id[parcel_id],
                 scoring_result=scoring_by_parcel_id[parcel_id],
                 review_result=review_by_parcel_id[parcel_id],
+                parcel_findings=parcel_findings,
                 map_link=source_image_link or artifact_link,
                 source_image_link=source_image_link or artifact_link,
                 detailed_review_image_link=artifact_link,
                 annotated_image_link=annotated_fragment_link,
+                export_language=export_language,
             )
             await result_exporter.append_or_update_parcel_review_rows([parcel_row])
             exported_row_count = 1
+            direct_review_found = scoring_by_parcel_id[parcel_id].status != "no_action"
+            direct_review_priority = scoring_by_parcel_id[parcel_id].status
 
         logger.info(
             "STAGE2_DONE",
@@ -207,6 +213,14 @@ async def run_direct_stage2_review_pipeline(
                 "stage1_puzzle_fragment_count": 0,
                 "stage1_candidate_count": 0,
                 "stage2_review_count": len(review_results),
+                "direct_review_found": direct_review_found if selection_mode != "ai_fragment" else None,
+                "direct_review_priority": direct_review_priority if selection_mode != "ai_fragment" else None,
+                "direct_review_ai_score": parcel_row.ai_score if selection_mode != "ai_fragment" else None,
+                "direct_review_ai_confidence": parcel_row.ai_confidence if selection_mode != "ai_fragment" else None,
+                "direct_review_ai_certainty": parcel_row.ai_certainty if selection_mode != "ai_fragment" else None,
+                "direct_review_found_features": parcel_row.found_features if selection_mode != "ai_fragment" else None,
+                "direct_review_decision_reason": parcel_row.decision_reason if selection_mode != "ai_fragment" else None,
+                "direct_review_uncertainty_comment": parcel_row.uncertainty_comment if selection_mode != "ai_fragment" else None,
                 "stage1_sheet_exported": False,
                 "stage2_sheet_exported": False,
                 "results_sheet_exported": exported_row_count > 0,
@@ -243,6 +257,32 @@ def _build_direct_review_artifact_name(
     if selection_mode == "cadastral_parcel" and selected_parcel_id:
         return f"{safe_region_name}{safe_chunk_suffix}_cadastre_{_safe_name(selected_parcel_id)}.png"
     return f"{safe_region_name}{safe_chunk_suffix}_review.png"
+
+
+def _build_processed_artifact_path(
+    *,
+    region_name: str,
+    chunk_index: int | None,
+    selection_mode: str | None,
+    selected_fragment_index: int | None,
+    selected_parcel_id: str | None,
+    review_fragment: MapFragment,
+) -> str:
+    """Return the single processed Drive image path for direct Stage 2 review."""
+    if selection_mode == "ai_fragment":
+        return build_direct_review_fragment_artifact_path(
+            region_name=region_name,
+            chunk_index=chunk_index,
+            selected_fragment_index=selected_fragment_index,
+        )
+    parcel_id = selected_parcel_id or (
+        review_fragment.analysis_parcel_ids[0] if review_fragment.analysis_parcel_ids else review_fragment.fragment_id
+    )
+    return build_direct_review_parcel_artifact_path(
+        region_name=region_name,
+        chunk_index=chunk_index,
+        selected_parcel_id=parcel_id,
+    )
 
 
 def _build_direct_review_annotated_artifact_name(

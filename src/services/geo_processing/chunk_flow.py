@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 
 import httpx
 
@@ -21,13 +22,12 @@ from src.domain.contracts.geo_ports import (
 from src.domain.geo import CadastralParcel, Coordinate, MapFragment, OfficialRegion, RegionChunk, RegionChunkMap
 from src.domain.imagery import ImageryRequest
 from src.domain.jobs import ProcessingJob, TaskError
-from src.services.geo_processing.spatial_planning import plan_chunk_puzzle_fragments, plan_region_chunk_map
+from src.services.geo_processing.spatial_planning import plan_region_chunk_map
+from src.services.geo_processing.stage1_fragment_planner import build_stage1_fragments
 from src.services.geo_processing.two_stage_region_pipeline import WholeChunkBatchFailure, run_two_stage_region_pipeline
-from src.use_cases.fragment_processing import Stage1PuzzlePlannerError
 from src.use_cases.imagery import (
     fetch_and_store_selected_chunk_cadastre_preview,
     fetch_and_store_selected_chunk_preview,
-    fetch_and_store_selected_chunk_planned_fragments_preview,
     fetch_fragment_frame,
 )
 from src.services.geo_processing.artifact_paths import build_region_chunk_map_artifact_path
@@ -164,8 +164,8 @@ async def run_selected_chunks(
     scoring_settings_provider: ScoringSettingsProviderPort,
     result_export_settings_provider: ResultExportSettingsProviderPort,
     result_exporter: ResultExporterPort,
-    spatial_planning_agent: GeoSpatialPlanningAgentPort,
     task_repository: TaskStateRepositoryPort,
+    progress_callback: Callable[[ProcessingJob], Awaitable[None]] | None = None,
     resume_failed_batch: bool = False,
     now_iso: str,
 ) -> tuple[ProcessingJob, RegionChunkMap]:
@@ -209,6 +209,7 @@ async def run_selected_chunks(
             target_height_px=1200,
         )
         try:
+            batch_progress_callback = progress_callback or task_repository.save_job
             raw_chunk_frame = await fetch_fragment_frame(fragment=chunk_fragment, imagery_provider=imagery_provider)
             cadastre_preview_frame, cadastre_preview_link = await fetch_and_store_selected_chunk_cadastre_preview(
                 job_id=job.job_id,
@@ -219,33 +220,11 @@ async def run_selected_chunks(
                 object_storage=object_storage,
                 frame=raw_chunk_frame,
             )
-            _chunk_preview_frame, _chunk_preview_link = await fetch_and_store_selected_chunk_preview(
-                job_id=job.job_id,
-                fragment=chunk_fragment,
-                chunk=chunk,
-                stage1_fragments=None,
-                imagery_provider=imagery_provider,
-                object_storage=object_storage,
-                frame=raw_chunk_frame,
-            )
-            stage1_fragments = await plan_chunk_puzzle_fragments(
+            stage1_fragments = build_stage1_fragments(
                 scope_id=chunk.chunk_id,
-                chunk_id=chunk.chunk_id,
-                region_name=region.official_name,
                 parcels=chunk_parcels,
-                imagery_provider=imagery_provider,
-                planning_agent=spatial_planning_agent,
-                planning_image_bytes=cadastre_preview_frame.image_bytes,
                 job_id=job.job_id,
-            )
-            planned_fragments_frame, planned_fragments_link = await fetch_and_store_selected_chunk_planned_fragments_preview(
-                job_id=job.job_id,
-                fragment=chunk_fragment,
-                chunk=chunk,
-                fragments=stage1_fragments,
-                imagery_provider=imagery_provider,
-                object_storage=object_storage,
-                frame=cadastre_preview_frame,
+                chunk_id=chunk.chunk_id,
             )
             error_count_before = len(updated_job.errors)
             resume_batch_index = None
@@ -269,7 +248,7 @@ async def run_selected_chunks(
                 selected_chunk_index=chunk.chunk_index,
                 chunk_map_link=chunk_map.map_image_link,
                 resume_from_batch_index=resume_batch_index,
-                progress_callback=task_repository.save_job,
+                progress_callback=batch_progress_callback,
                 now_iso=now_iso,
             )
         except WholeChunkBatchFailure as exc:
@@ -293,7 +272,7 @@ async def run_selected_chunks(
             await region_chunk_map_repository.save_chunk_map(updated_chunk_map)
             await task_repository.save_job(updated_job)
             return updated_job, updated_chunk_map
-        except Stage1PuzzlePlannerError as exc:
+        except Exception as exc:  # noqa: BLE001
             updated_chunk_map = _replace_chunk_status(updated_chunk_map, chunk.chunk_index, "failed")
             updated_job = append_job_error(
                 updated_job.model_copy(
@@ -305,7 +284,7 @@ async def run_selected_chunks(
                         "stage2_review_count": total_stage2_reviews,
                     }
                 ),
-                code="stage1_puzzle_planner_failed",
+                code="stage1_batch_builder_failed",
                 message=str(exc),
                 stage="stage1_screening",
                 recoverable=False,
@@ -325,7 +304,7 @@ async def run_selected_chunks(
                 "status": chunk_job.status,
                 "source_image_link": chunk_job.source_image_link,
                 "source_image_fragment_id": chunk_job.source_image_fragment_id,
-                "stage1_planning_image_link": planned_fragments_link,
+                "stage1_planning_image_link": None,
                 "total_fragments": chunk_job.total_fragments,
                 "batch_size": chunk_job.batch_size,
                 "total_batches": chunk_job.total_batches,
@@ -335,6 +314,15 @@ async def run_selected_chunks(
                 "last_completed_fragment_index": chunk_job.last_completed_fragment_index,
                 "failed_batch_index": chunk_job.failed_batch_index,
                 "batch_run_status": chunk_job.batch_run_status,
+                "stage1_total_parcel_count": chunk_job.stage1_total_parcel_count,
+                "stage1_processed_parcel_count": chunk_job.stage1_processed_parcel_count,
+                "stage1_current_batch_parcel_count": chunk_job.stage1_current_batch_parcel_count,
+                "stage1_last_batch_parcel_count": chunk_job.stage1_last_batch_parcel_count,
+                "stage1_last_batch_candidate_count": chunk_job.stage1_last_batch_candidate_count,
+                "stage1_sheet_exported": chunk_job.stage1_sheet_exported,
+                "stage2_sheet_exported": chunk_job.stage2_sheet_exported,
+                "results_sheet_exported": chunk_job.results_sheet_exported,
+                "preview_result_row_count": chunk_job.preview_result_row_count,
                 "updated_at": now_iso,
             }
         )
@@ -353,6 +341,11 @@ async def run_selected_chunks(
                 "stage2_sheet_exported": total_stage2_reviews > 0,
                 "results_sheet_exported": total_fragments > 0,
                 "preview_result_row_count": total_fragments,
+                "stage1_total_parcel_count": updated_job.stage1_total_parcel_count,
+                "stage1_processed_parcel_count": updated_job.stage1_processed_parcel_count,
+                "stage1_current_batch_parcel_count": updated_job.stage1_current_batch_parcel_count,
+                "stage1_last_batch_parcel_count": updated_job.stage1_last_batch_parcel_count,
+                "stage1_last_batch_candidate_count": updated_job.stage1_last_batch_candidate_count,
                 "stage1_planning_image_link": updated_job.stage1_planning_image_link,
                 "updated_at": now_iso,
             }

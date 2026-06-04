@@ -22,6 +22,12 @@ Firestore remains the operational source of truth for:
 
 Google Sheets is the customer-facing configuration and reporting surface.
 
+Current export truth:
+
+- whole-chunk results are written incrementally batch-by-batch;
+- review-mode result tabs are separate customer-facing surfaces;
+- `Stage1Candidates` and `Stage2Review` remain backend/internal tabs.
+
 ## Required tabs
 
 The spreadsheet must contain these tabs:
@@ -48,6 +54,7 @@ Primary customer-facing result tab for:
 - `review_mode = whole_chunk`
 
 One row equals one processed fragment inside the selected chunk.
+Rows are written incrementally as each whole-chunk batch completes.
 
 Headers:
 
@@ -194,6 +201,7 @@ Ownership:
 - screened-out parcels do not appear here.
 - `screening_image_status` is updated from `uploading` to `uploaded` or `failed`.
 - `stage2_status` is updated from `pending` to `selected` or `deferred_by_limit`.
+- Stage 1 progress is checkpointed in backend job state after each batch.
 
 ### `Stage2Review`
 
@@ -414,3 +422,10 @@ Customer-facing results now live in:
 - `ParcelReview`
 
 `Stage1Candidates` and `Stage2Review` are internal/debug tabs and are not the primary customer-facing result tabs.
+
+The `RunLog` tab is the human-readable execution log surface:
+
+- batch progress summaries;
+- recovery notes;
+- operational commentary;
+- non-authoritative pipeline snapshots.

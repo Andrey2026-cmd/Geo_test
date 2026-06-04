@@ -11,28 +11,34 @@ For the detailed breakdown, see [PROJECT_WORK_REPORT.md](PROJECT_WORK_REPORT.md)
 - The backend resolves official Queensland regions.
 - The backend builds and persists chunk maps for regions.
 - The client can manually choose chunk(s) to process.
-- The client can then choose whole chunk, AI fragment, or parcel/address review mode.
-- `cadastral_parcel` now works in two backend-owned modes:
-  - inside an already selected chunk;
-  - as a direct cadastral lookup without prior region/chunk processing.
-- Region chunking is backend-deterministic; AI spatial planning is only used inside the selected chunk.
-- Stage 1 and Stage 2 run only inside the selected review scope.
-- `whole_chunk` no longer runs as one monolithic linear pass.
-- `whole_chunk` now runs as a batched conveyor pipeline:
-  - planner builds Stage 1 fragments;
-  - backend executes them batch-by-batch;
-  - Stage 1 rows, Drive artifacts, Stage 2 reviews, and `ChunkReview` rows are persisted incrementally after each batch.
-- Batch progress is now visible in backend task state:
-  - `total_batches`
-  - `completed_batches`
-  - `current_batch_index`
-  - `failed_batch_index`
-  - `batch_run_status`
-- Failed whole-chunk jobs can now be resumed through backend-owned recovery actions:
+- After selecting a chunk, the client now gets a mode menu that focuses on execution, not fragments:
+  - `whole chunk`
+  - `lot_plan / address`
+  - `back`
+- The whole-chunk path no longer depends on AI fragment splitting.
+- Whole-chunk processing now runs as a deterministic parcel batch conveyor:
+  - backend orders the chunk parcels by stable `lot_plan` / address / parcel id;
+  - backend batches them in groups of 20;
+  - Stage 1 runs batch-by-batch;
+  - Stage 2 follows the candidate stream from completed batches.
+- Batch progress is visible to the client after each completed batch:
+  - processed lot/plans;
+  - candidates in batch;
+  - candidates total;
+  - reviewed parcels;
+  - current batch / total batches;
+  - failed batch when relevant.
+- Failed whole-chunk jobs expose recovery actions:
   - `retry batch`
   - `restart chunk`
-- AI spatial planning, AI vision, scoring, Drive upload, and Google Sheets export are implemented.
-- Customer-facing Google Sheets export is now split by review mode:
+- `lot_plan` is now the stable customer-facing identifier for chunk-level parcel selection, with direct support for single and multi-target input.
+- Direct cadastral review works both from a previously selected chunk and as a direct lookup path without prior region/chunk processing.
+- `ai_fragment` still exists as a backend compatibility path for direct review/export, but it is no longer the main action surfaced in the chunk menu.
+- Region chunking remains backend-deterministic.
+- AI spatial planning remains scoped only to the selected chunk's internal preview/review helpers, not to whole-chunk splitting.
+- Stage 1 and Stage 2 run only inside the selected review scope.
+- AI vision, scoring, Drive upload, and Google Sheets export are implemented.
+- Customer-facing Google Sheets export is split by review mode:
   - `whole_chunk -> ChunkReview`
   - `ai_fragment -> FragmentReview`
   - `cadastral_parcel -> ParcelReview`

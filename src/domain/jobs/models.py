@@ -63,6 +63,7 @@ class ProcessingJob(BaseModel):
     selected_fragment_index: int | None = Field(default=None, ge=1)
     selected_parcel_query: str | None = Field(default=None, min_length=1)
     selected_parcel_id: str | None = Field(default=None, min_length=1)
+    selected_parcel_ids: list[str] = Field(default_factory=list)
     direct_parcel_candidate_ids: list[str] = Field(default_factory=list)
     direct_parcel_candidate_regions: list[str] = Field(default_factory=list)
     direct_parcel_candidate_labels: list[str] = Field(default_factory=list)
@@ -75,6 +76,11 @@ class ProcessingJob(BaseModel):
     last_completed_fragment_index: int | None = Field(default=None, ge=0)
     failed_batch_index: int | None = Field(default=None, ge=1)
     batch_run_status: str | None = Field(default=None, min_length=1)
+    stage1_total_parcel_count: int | None = Field(default=None, ge=0)
+    stage1_processed_parcel_count: int | None = Field(default=None, ge=0)
+    stage1_current_batch_parcel_count: int | None = Field(default=None, ge=0)
+    stage1_last_batch_parcel_count: int | None = Field(default=None, ge=0)
+    stage1_last_batch_candidate_count: int | None = Field(default=None, ge=0)
     chunk_map_link: str | None = Field(default=None, min_length=1)
     parcel_count: int | None = Field(default=None, ge=0)
     fragment_count: int | None = Field(default=None, ge=0)
@@ -86,6 +92,14 @@ class ProcessingJob(BaseModel):
     results_sheet_exported: bool = False
     stage1_candidate_count: int | None = Field(default=None, ge=0)
     stage2_review_count: int | None = Field(default=None, ge=0)
+    direct_review_found: bool | None = Field(default=None)
+    direct_review_priority: str | None = Field(default=None, min_length=1)
+    direct_review_ai_score: int | None = Field(default=None, ge=0)
+    direct_review_ai_confidence: float | None = Field(default=None, ge=0, le=1)
+    direct_review_ai_certainty: str | None = Field(default=None, min_length=1)
+    direct_review_found_features: str | None = Field(default=None, min_length=1)
+    direct_review_decision_reason: str | None = Field(default=None, min_length=1)
+    direct_review_uncertainty_comment: str | None = Field(default=None, min_length=1)
     stage1_sheet_exported: bool = False
     stage2_sheet_exported: bool = False
     created_at: str = Field(min_length=1)
@@ -261,5 +275,28 @@ class ParcelReviewRow(BaseModel):
     annotated_image_link: str | None = Field(default=None, min_length=1)
     status: str = Field(min_length=1)
     error_message: str = ""
+    idempotency_key: str = Field(min_length=1)
+    sheet_row_number: int | None = Field(default=None, ge=1)
+
+
+class SelectedChunkLotPlanRow(BaseModel):
+    """Customer-facing selected-chunk lot/plan list row."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    region_name: str = Field(min_length=1)
+    chunk: str = Field(min_length=1)
+    parcel_no: int = Field(ge=1)
+    lot_plan: str = Field(min_length=1)
+    address_text: str = Field(min_length=1)
+    parcel_id: str = Field(min_length=1)
+    status: str = Field(default="available", min_length=1)
+    priority: str = ""
+    stage1_score: int | None = Field(default=None, ge=0)
+    stage1_confidence: float | None = Field(default=None, ge=0, le=1)
+    stage2_result: str = ""
+    drive_image_link: str | None = Field(default=None, min_length=1)
+    sheet_link: str | None = Field(default=None, min_length=1)
+    notes: str = ""
     idempotency_key: str = Field(min_length=1)
     sheet_row_number: int | None = Field(default=None, ge=1)

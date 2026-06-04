@@ -56,6 +56,44 @@ class _FakeVisionAnalyzer:
         return findings
 
 
+class _FakeOneBatchCandidateAnalyzer:
+    def __init__(self, *, candidate_fragment_ids: set[str]) -> None:
+        self.candidate_fragment_ids = candidate_fragment_ids
+        self.stage2_parcel_ids: list[str] = []
+
+    async def analyze(self, frame, fragment, *, analysis_stage: str):
+        from src.domain.imagery import ImageZone, VisionFeature, VisionFinding
+
+        if analysis_stage == "stage2_detailed_review":
+            self.stage2_parcel_ids.extend(fragment.analysis_parcel_ids)
+            return [
+                VisionFinding(
+                    parcel_id=parcel_id,
+                    feature=VisionFeature(feature_key="green_pool", feature_label="Green pool", category="pool"),
+                    confidence=0.9,
+                    evidence_description="Pool appears green and unmanaged.",
+                    image_zone=ImageZone(zone_type="bbox", x=10, y=20, width=30, height=40),
+                )
+                for parcel_id in fragment.analysis_parcel_ids
+            ]
+        if fragment.fragment_id not in self.candidate_fragment_ids:
+            return []
+        return [
+            VisionFinding(
+                parcel_id=fragment.analysis_parcel_ids[0],
+                feature=VisionFeature(feature_key="green_pool", feature_label="Green pool", category="pool"),
+                confidence=0.9,
+                evidence_description="Pool appears green and unmanaged.",
+                image_zone=ImageZone(zone_type="bbox", x=10, y=20, width=30, height=40),
+            )
+        ]
+
+
+class _FakeNoCandidateVisionAnalyzer:
+    async def analyze(self, frame, fragment, *, analysis_stage: str):
+        return []
+
+
 class _FailFastVisionAnalyzer:
     def __init__(self) -> None:
         self.call_count = 0
@@ -63,6 +101,13 @@ class _FailFastVisionAnalyzer:
     async def analyze(self, frame, fragment, *, analysis_stage: str):
         self.call_count += 1
         raise ValueError("could not convert string to float: '0,75'")
+
+
+class _RecoverableStage1FailureVisionAnalyzer:
+    async def analyze(self, frame, fragment, *, analysis_stage: str):
+        if analysis_stage == "stage1_screening":
+            raise RuntimeError("temporary gemini failure")
+        return []
 
 
 class _FailOnBatchTwoOnceVisionAnalyzer:
@@ -112,6 +157,7 @@ class _FakeResultExporter:
         self.stage1_rows = []
         self.stage2_rows = []
         self.chunk_review_rows = []
+        self.selected_chunk_lot_plan_rows = []
 
     async def export_rows(self, rows):
         return None
@@ -143,6 +189,9 @@ class _FakeResultExporter:
 
     async def append_or_update_parcel_review_rows(self, rows):
         return None
+
+    async def append_or_update_selected_chunk_lot_plan_rows(self, rows):
+        self.selected_chunk_lot_plan_rows.extend(rows)
 
 
 def _parcel(parcel_id: str, longitude: float, latitude: float) -> CadastralParcel:
@@ -229,7 +278,10 @@ async def test_two_stage_region_pipeline_exports_candidate_and_detailed_review_r
     assert len(exporter.stage1_rows) == 2
     assert len(exporter.stage2_rows) == 2
     assert len(exporter.chunk_review_rows) == 2
-    screening_paths = [path for path in object_storage.paths if "/screening/" in path]
+    assert all(row.screening_image_status == "uploaded" for row in exporter.stage1_rows)
+    assert all(row.screening_image_link for row in exporter.stage1_rows)
+    assert all(row.screening_image_link for row in exporter.stage2_rows)
+    screening_paths = [path for path in object_storage.paths if "/03_Stage1_Candidates/" in path]
     unique_screening_links = {row.screening_image_link for row in exporter.stage1_rows if row.screening_image_link}
     assert len(screening_paths) == len(unique_screening_links)
     assert len(screening_paths) <= len(exporter.stage1_rows)
@@ -308,15 +360,148 @@ async def test_two_stage_region_pipeline_reports_batch_progress_after_each_batch
         now_iso="2026-05-18T10:00:00+00:00",
     )
 
-    assert len(progress_updates) == 2
+    assert len(progress_updates) == 30
     assert progress_updates[0].completed_batches == 1
-    assert progress_updates[0].last_completed_fragment_index == 24
-    assert progress_updates[0].batch_run_status == "stage1_running"
-    assert progress_updates[1].completed_batches == 2
-    assert progress_updates[1].batch_run_status == "completed"
-    assert updated_job.total_batches == 2
-    assert updated_job.completed_batches == 2
+    assert progress_updates[0].last_completed_fragment_index == 1
+    assert progress_updates[0].batch_run_status == "running"
+    assert progress_updates[-1].completed_batches == 30
+    assert progress_updates[-1].batch_run_status == "completed"
+    assert updated_job.total_batches == 30
+    assert updated_job.completed_batches == 30
     assert updated_job.last_completed_fragment_index == 30
+
+
+@pytest.mark.asyncio
+async def test_two_stage_region_pipeline_skips_stage2_when_batch_has_no_candidates(caplog):
+    caplog.set_level("INFO")
+    exporter = _FakeResultExporter()
+    progress_updates: list[ProcessingJob] = []
+    parcels = _many_parcels(2)
+
+    async def _capture(job_update: ProcessingJob) -> None:
+        progress_updates.append(job_update)
+
+    job = ProcessingJob(
+        job_id="job-no-candidates",
+        chat_id="chat-1",
+        status="queued",
+        raw_user_input="/new_task Carrara",
+        requested_regions=["Carrara"],
+        selected_region_name="Carrara",
+        selected_region_id="LOC123",
+        created_at="2026-05-18T10:00:00+00:00",
+        updated_at="2026-05-18T10:00:00+00:00",
+    )
+
+    updated_job = await run_two_stage_region_pipeline(
+        job=job,
+        region_name="Carrara",
+        parcels=parcels,
+        imagery_provider=_FakeImageryProvider(),
+        image_annotator=_FakeImageAnnotator(),
+        object_storage=_FakeObjectStorage(),
+        vision_analyzer=_FakeNoCandidateVisionAnalyzer(),
+        scoring_settings_provider=_FakeScoringSettingsProvider(),
+        result_export_settings_provider=_FakeResultExportSettingsProvider(),
+        result_exporter=exporter,
+        stage1_fragments=_stage1_fragments(parcels),
+        progress_callback=_capture,
+        now_iso="2026-05-18T10:00:00+00:00",
+    )
+
+    assert updated_job.status == "completed"
+    assert updated_job.stage1_candidate_count == 0
+    assert updated_job.stage2_review_count == 0
+    assert len(exporter.stage2_rows) == 0
+    assert any(record.message == "WHOLE_CHUNK_BATCH_STAGE2_SKIPPED_NO_CANDIDATES" for record in caplog.records)
+    assert progress_updates[0].batch_run_status == "skipped_no_candidates"
+
+
+@pytest.mark.asyncio
+async def test_two_stage_region_pipeline_does_not_mask_stage1_failure_as_no_candidates(caplog):
+    caplog.set_level("INFO")
+    exporter = _FakeResultExporter()
+    progress_updates: list[ProcessingJob] = []
+    parcels = _many_parcels(2)
+
+    async def _capture(job_update: ProcessingJob) -> None:
+        progress_updates.append(job_update)
+
+    job = ProcessingJob(
+        job_id="job-stage1-partial",
+        chat_id="chat-1",
+        status="queued",
+        raw_user_input="/new_task Carrara",
+        requested_regions=["Carrara"],
+        selected_region_name="Carrara",
+        selected_region_id="LOC123",
+        created_at="2026-05-18T10:00:00+00:00",
+        updated_at="2026-05-18T10:00:00+00:00",
+    )
+
+    updated_job = await run_two_stage_region_pipeline(
+        job=job,
+        region_name="Carrara",
+        parcels=parcels,
+        imagery_provider=_FakeImageryProvider(),
+        image_annotator=_FakeImageAnnotator(),
+        object_storage=_FakeObjectStorage(),
+        vision_analyzer=_RecoverableStage1FailureVisionAnalyzer(),
+        scoring_settings_provider=_FakeScoringSettingsProvider(),
+        result_export_settings_provider=_FakeResultExportSettingsProvider(),
+        result_exporter=exporter,
+        stage1_fragments=_stage1_fragments(parcels),
+        progress_callback=_capture,
+        now_iso="2026-05-18T10:00:00+00:00",
+    )
+
+    assert updated_job.status == "partial"
+    assert updated_job.batch_run_status == "partial"
+    assert progress_updates[0].batch_run_status == "stage1_failed"
+    assert any(record.message == "WHOLE_CHUNK_BATCH_STAGE2_SKIPPED_STAGE1_FAILED" for record in caplog.records)
+    assert not any(record.message == "WHOLE_CHUNK_BATCH_STAGE2_SKIPPED_NO_CANDIDATES" for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_two_stage_region_pipeline_stage2_receives_only_batch_candidates():
+    exporter = _FakeResultExporter()
+    object_storage = _FakeObjectStorage()
+    parcels = _many_parcels(3)
+    analyzer = _FakeOneBatchCandidateAnalyzer(candidate_fragment_ids={"LOC123-fragment-002"})
+    job = ProcessingJob(
+        job_id="job-handoff",
+        chat_id="chat-1",
+        status="queued",
+        raw_user_input="/new_task Carrara",
+        requested_regions=["Carrara"],
+        selected_region_name="Carrara",
+        selected_region_id="LOC123",
+        created_at="2026-05-18T10:00:00+00:00",
+        updated_at="2026-05-18T10:00:00+00:00",
+    )
+
+    updated_job = await run_two_stage_region_pipeline(
+        job=job,
+        region_name="Carrara",
+        parcels=parcels,
+        imagery_provider=_FakeImageryProvider(),
+        image_annotator=_FakeImageAnnotator(),
+        object_storage=object_storage,
+        vision_analyzer=analyzer,
+        scoring_settings_provider=_FakeScoringSettingsProvider(),
+        result_export_settings_provider=_FakeResultExportSettingsProvider(),
+        result_exporter=exporter,
+        stage1_fragments=_stage1_fragments(parcels),
+        now_iso="2026-05-18T10:00:00+00:00",
+    )
+
+    assert updated_job.stage1_candidate_count == 1
+    assert updated_job.stage2_review_count == 1
+    assert analyzer.stage2_parcel_ids == [exporter.stage1_rows[0].parcel_id]
+    assert len(exporter.stage2_rows) == 1
+    assert exporter.stage2_rows[0].parcel_id == exporter.stage1_rows[0].parcel_id
+    assert any("/03_Stage1_Candidates/" in path for path in object_storage.paths)
+    assert any("/04_Stage2_Processed/" in path for path in object_storage.paths)
 
 
 @pytest.mark.asyncio
@@ -354,8 +539,8 @@ async def test_two_stage_region_pipeline_resumes_from_failed_batch_only():
         )
 
     failed_job = exc_info.value.job
-    assert failed_job.failed_batch_index == 2
-    assert failed_job.completed_batches == 1
+    assert failed_job.failed_batch_index == 25
+    assert failed_job.completed_batches == 24
 
     resumed_job = await run_two_stage_region_pipeline(
         job=failed_job,
@@ -369,12 +554,12 @@ async def test_two_stage_region_pipeline_resumes_from_failed_batch_only():
         result_export_settings_provider=_FakeResultExportSettingsProvider(),
         result_exporter=exporter,
         stage1_fragments=_stage1_fragments(parcels),
-        resume_from_batch_index=2,
+        resume_from_batch_index=25,
         now_iso="2026-05-18T10:00:00+00:00",
     )
 
     assert resumed_job.status == "completed"
-    assert resumed_job.completed_batches == 2
+    assert resumed_job.completed_batches == 30
     assert resumed_job.stage1_candidate_count == 30
     assert analyzer.stage1_fragment_ids.count("LOC123-fragment-001") == 1
     assert analyzer.stage1_fragment_ids.count("LOC123-fragment-024") == 1

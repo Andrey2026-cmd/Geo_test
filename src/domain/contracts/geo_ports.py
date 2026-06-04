@@ -21,6 +21,7 @@ from src.domain.jobs import (
     ChunkReviewRow,
     FragmentReviewRow,
     ParcelReviewRow,
+    SelectedChunkLotPlanRow,
     ProcessingJob,
     ResultRow,
     Stage1CandidateRow,
@@ -168,6 +169,9 @@ class ResultExporterPort(Protocol):
 
     async def append_or_update_parcel_review_rows(self, rows: list[ParcelReviewRow]) -> None:
         """Export direct parcel review rows."""
+
+    async def append_or_update_selected_chunk_lot_plan_rows(self, rows: list[SelectedChunkLotPlanRow]) -> None:
+        """Export selected chunk lot/plan list rows."""
 
 
 class ResultExportSettingsProviderPort(Protocol):

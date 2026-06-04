@@ -4,7 +4,7 @@
 
 ### Google Cloud project
 
-- Project ID: `geoproperty-001`.
+- Project ID: `geo-project-498406`.
 - Local `gcloud` config: `geoproperty`.
 - Active Google account: `admin@aisoulfabrica.com`.
 - Required runtime: Cloud Run.
@@ -13,11 +13,11 @@
 - Required AI layer: Vertex AI / Gemini Vision.
 - Required service account: Cloud Run runtime service account with least-privilege IAM.
 - Current Cloud Run target region: `europe-west1`.
-- ADC quota project: `geoproperty-001`.
+- ADC quota project: `geo-project-498406`.
 
 Current runtime service account:
 
-- `geoproperty-runtime@geoproperty-001.iam.gserviceaccount.com`.
+- `geoproperty-runtime@geo-project-498406.iam.gserviceaccount.com`.
 
 Current runtime IAM roles:
 
@@ -258,6 +258,51 @@ Required behavior:
 - The same region should reuse the same chunk layout version unless the layout policy changes.
 - The client can later say:
   - `Labrador chunk 2`
+
+### Updated Stage 1 execution architecture
+
+The previous `chunk -> AI planner -> visual fragments` step is no longer the production execution path for whole-chunk processing.
+
+Decision:
+
+- `region -> chunks` remains backend-owned.
+- `chunk -> parcel list / lot_plan list` remains backend-owned.
+- Whole-chunk Stage 1 starts immediately from the backend parcel list inside the selected chunk.
+- Backend sorts chunk parcels in a stable `lot_plan -> address -> parcel_id` order.
+- Backend groups that ordered list into deterministic Stage 1 parcel batches.
+- Target Stage 1 batch size: `20` parcels / lot_plans per batch.
+- Stage 2 remains candidate-focused and starts from candidates emitted by completed Stage 1 batches.
+- The execution model is a conveyor:
+  - Stage 1 works on the next parcel batch.
+  - Stage 2 works on candidates from earlier completed batches.
+
+What changes:
+
+- The planner is removed from whole-chunk execution routing.
+- The planner is no longer required to split a selected chunk into review fragments.
+- Stage 1 batch progress is measured by deterministic parcel batches, not planner fragments.
+- Customer direct review inside a chunk is now based on `lot_plan` / address selection, including multiple targets in one request.
+- Telegram now reports batch progress after every completed whole-chunk batch.
+- Failed whole-chunk jobs expose recovery controls only when a failed batch exists:
+  - `retry batch`
+  - `restart chunk`
+
+Why this is needed:
+
+- visual chunk fragments were unstable and sometimes rejected by backend assumptions;
+- planner-based splitting added failure modes without adding reliable customer value;
+- deterministic parcel batching gives stable checkpoints, repeatable retries, and simpler resume semantics;
+- `lot_plan` is a stable customer-facing identifier, unlike local temporary numbering.
+
+Customer-facing direct review rules:
+
+- after selecting a chunk, the customer can choose:
+  - `whole chunk`
+  - `lot_plan / address`
+- the customer can submit one or more targets in one request:
+  - single: `1RP100001`
+  - multiple: `1RP100001, 2RP100001`
+- backend may also support ordinal range fallback inside the current chunk ordering for operational convenience, but `lot_plan` remains the preferred identifier.
   - `Labrador chunk 1 and 3`
   - `show Labrador chunk map`
 - The intake agent interprets this as structured backend intent.
@@ -373,7 +418,7 @@ Provisioned resources:
 - Pub/Sub subscription: `geo-property-tasks-sub`.
 - Google Sheet ID: `170r4cvvKj_8tzmEmc5-Lgo8iHWw-cWUIwWXLTR2YrHU`.
 - Google Drive output folder ID: `1s6GG8jD80MdX-4uDvrNAI2ee68BMjjqi`.
-- `ADMIN_CHAT_IDS`: `5860759471`.
+- `ADMIN_CHAT_IDS`: use a JSON list such as `[123456789]`; when admin notifications are not needed, use `[]`.
 
 Current Vertex configuration:
 

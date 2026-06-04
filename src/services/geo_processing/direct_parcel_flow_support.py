@@ -28,7 +28,7 @@ from src.services.geo_processing.direct_parcel_messages import (
 from src.services.geo_processing.direct_review_pipeline import run_direct_stage2_review_pipeline
 from src.services.geo_processing.messaging import send_message_safely
 from src.use_cases.fragment_processing import build_candidate_review_fragment
-from src.use_cases.task_status import build_main_menu_keyboard
+from src.use_cases.task_status import build_return_only_keyboard
 
 
 async def run_direct_parcel_review_match(
@@ -155,6 +155,8 @@ def extract_option_index(raw_text: str) -> int | None:
 def normalize_direct_parcel_query(raw_text: str) -> str:
     """Normalize the direct parcel query entered by the user."""
     normalized = " ".join(str(raw_text or "").strip().split())
+    if _is_direct_parcel_mode_button_text(normalized):
+        return ""
     lowered = normalized.lower()
     for prefix in (
         "parcel ",
@@ -181,6 +183,17 @@ def normalize_direct_parcel_query(raw_text: str) -> str:
             if candidate:
                 return candidate
     return normalized
+
+
+def _is_direct_parcel_mode_button_text(raw_text: str) -> bool:
+    """Return True when the input is a review-mode button, not a parcel lookup query."""
+    normalized = " ".join(str(raw_text or "").strip().split()).lower()
+    return normalized in {
+        "проверить lot/plan",
+        "check lot/plan",
+        "кадастровый адрес",
+        "cadastral address",
+    }
 
 
 def parcel_match_label(match: ParcelLookupMatch) -> str:
@@ -249,7 +262,7 @@ async def send_direct_query_prompt(
         clock=clock,
         chat_id=job.chat_id,
         text=direct_parcel_query_prompt(language=language),
-        reply_markup=build_main_menu_keyboard(language=language),
+        reply_markup=build_return_only_keyboard(language=language),
         context=context,
         job=job,
     )
@@ -262,7 +275,7 @@ async def send_direct_query_prompt(
 def is_direct_parcel_entry_text(raw_text: str) -> bool:
     """Return True when the user explicitly wants direct parcel review from Telegram."""
     normalized = " ".join(str(raw_text or "").strip().split()).lower()
-    if normalized in {"кадастровый адрес", "cadastral address"}:
+    if normalized in {"кадастровый адрес", "cadastral address", "проверить lot/plan", "check lot/plan"}:
         return True
     if re.search(r"\b(parcel|address|lot\s*plan|lot/plan|lot_plan|lotplan|cadastre|кадастр|адрес|участок|лот\s*план)\b", normalized):
         return "chunk" not in normalized and "чанк" not in normalized

@@ -454,6 +454,7 @@ def test_build_review_mode_rows():
         source_image_link="https://drive/chunk",
         detailed_review_image_link="https://drive/detail",
         annotated_image_link="https://drive/annotated",
+        export_language="en",
     )
     parcel_row = build_parcel_review_row(
         processed_at="2026-05-18T10:00:00+00:00",
@@ -464,15 +465,17 @@ def test_build_review_mode_rows():
         parcel=parcel,
         scoring_result=scoring_result,
         review_result=review_result,
+        parcel_findings=findings,
         source_image_link="https://drive/chunk",
         detailed_review_image_link="https://drive/detail",
         annotated_image_link="https://drive/annotated",
+        export_language="en",
     )
 
     assert chunk_rows[0].cadastral_addresses == "12 Riverwalk Drive, Carrara"
     assert chunk_rows[0].idempotency_key == "job-1|whole_chunk|chunk-1|fragment-1"
     assert fragment_row.affected_addresses == "12 Riverwalk Drive, Carrara"
-    assert fragment_row.ai_certainty == "probable_sign"
+    assert fragment_row.ai_certainty == "probable sign"
     assert parcel_row.address_text == "12 Riverwalk Drive, Carrara"
     assert parcel_row.coordinates == "-28.010500,153.360500"
-    assert parcel_row.final_status == "medium priority / human review"
+    assert parcel_row.final_status == "medium_priority"

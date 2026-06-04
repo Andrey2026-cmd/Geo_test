@@ -44,13 +44,13 @@ def build_result_rows(
             continue
         parcel = parcels_by_id.get(parcel_id)
         parcel_findings = findings_by_parcel.get(scoring_result.parcel_id, [])
-        coordinates = _coordinates_summary(parcel_findings)
+        coordinates = _coordinates_summary(parcel_findings, language=resolved_language)
         rows.append(
             ResultRow(
                 job_id=job_id,
                 region_name=region_name,
                 parcel_id=scoring_result.parcel_id,
-                address_text=_address_text(parcel),
+                address_text=_address_text(parcel, language=resolved_language),
                 coordinates=coordinates,
                 found_features=localize_found_features(
                     scoring_result,
@@ -81,20 +81,20 @@ def build_result_rows(
     return rows
 
 
-def _coordinates_summary(findings: list[VisionFinding]) -> str:
+def _coordinates_summary(findings: list[VisionFinding], *, language: str) -> str:
     if not findings:
-        return "n/a"
+        return "н/д" if language == "ru" else "n/a"
     zone = findings[0].image_zone
     return f"{zone.x},{zone.y},{zone.width},{zone.height}"
 
 
-def _address_text(parcel: CadastralParcel | None) -> str:
+def _address_text(parcel: CadastralParcel | None, *, language: str) -> str:
     if parcel is None:
-        return "Address unavailable"
+        return "Адрес недоступен" if language == "ru" else "Address unavailable"
     address_text = str(parcel.address_text or "").strip()
     if address_text:
         return address_text
     lot_plan = str(parcel.lot_plan or "").strip()
     if lot_plan:
-        return f"Lot/Plan {lot_plan}"
-    return "Address unavailable"
+        return f"Лот/план {lot_plan}" if language == "ru" else f"Lot/Plan {lot_plan}"
+    return "Адрес недоступен" if language == "ru" else "Address unavailable"

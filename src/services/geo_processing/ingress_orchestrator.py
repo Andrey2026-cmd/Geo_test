@@ -24,7 +24,7 @@ from src.domain.contracts.geo_ports import (
     VisionAnalyzerPort,
 )
 from src.domain.pipeline_status import PipelineResult
-from src.domain.jobs import ProcessingJob
+from src.domain.jobs import ProcessingJob, TaskError
 from src.services.geo_processing.confirmation_flow import handle_confirmation_reply
 from src.services.geo_processing.chunk_mode_flow import (
     handle_chunk_mode_flow,
@@ -137,10 +137,49 @@ class GeoIngressOrchestrator:
 
         if (
             latest_job is not None
+            and latest_job.status == "queued"
+            and latest_job.selection_mode == "whole_chunk"
+            and not text.startswith("/")
+            and "status" not in text.lower()
+            and "result" not in text.lower()
+            and "help" not in text.lower()
+        ):
+            logger.info(
+                "WHOLE_CHUNK_DUPLICATE_RUN_SKIPPED",
+                extra={
+                    "job_id": latest_job.job_id,
+                    "chat_id": latest_job.chat_id,
+                    "status": latest_job.status,
+                    "batch_run_status": latest_job.batch_run_status,
+                },
+            )
+            sent, _job = await send_message_safely(
+                messaging_channel=self.messaging_channel,
+                task_repository=self.task_repository,
+                clock=self.clock,
+                chat_id=identity.conversation_identity,
+                text=build_status_message(latest_job, language=self._language()),
+                context="whole_chunk_duplicate_run_skipped",
+                job=latest_job,
+            )
+            return PipelineResult(
+                status="success" if sent else "degraded",
+                reply_text="Whole-chunk processing is already running",
+            )
+
+        if (
+            latest_job is not None
             and latest_job.status in {"awaiting_region_input", "awaiting_chunk_input", "awaiting_fragment_input"}
             and not text.startswith("/")
         ):
-            intake = await self.geo_intake_agent.interpret(text)
+            intake = await self._interpret_text_or_reply(
+                raw_text=text,
+                chat_id=identity.conversation_identity,
+                latest_job=latest_job,
+                context="awaiting_menu_input",
+            )
+            if isinstance(intake, PipelineResult):
+                return intake
             return await handle_new_task_request(
                 raw_text=text,
                 intake=intake,
@@ -187,14 +226,13 @@ class GeoIngressOrchestrator:
                 scoring_settings_provider=self.scoring_settings_provider,
                 result_export_settings_provider=self.result_export_settings_provider,
                 result_exporter=self.result_exporter,
-                spatial_planning_agent=self.spatial_planning_agent,
                 task_repository=self.task_repository,
                 messaging_channel=self.messaging_channel,
                 clock=self.clock,
                 language=self._language(),
             )
 
-        if menu_action in {"region", "chunk", "fragment", "cadastral"}:
+        if menu_action in {"region", "chunk", "cadastral"}:
             if menu_action == "cadastral":
                 return await start_direct_parcel_review_job(
                     raw_text=text,
@@ -253,7 +291,6 @@ class GeoIngressOrchestrator:
                 scoring_settings_provider=self.scoring_settings_provider,
                 result_export_settings_provider=self.result_export_settings_provider,
                 result_exporter=self.result_exporter,
-                spatial_planning_agent=self.spatial_planning_agent,
                 task_repository=self.task_repository,
                 messaging_channel=self.messaging_channel,
                 clock=self.clock,
@@ -277,7 +314,6 @@ class GeoIngressOrchestrator:
                 scoring_settings_provider=self.scoring_settings_provider,
                 result_export_settings_provider=self.result_export_settings_provider,
                 result_exporter=self.result_exporter,
-                spatial_planning_agent=self.spatial_planning_agent,
                 task_repository=self.task_repository,
                 messaging_channel=self.messaging_channel,
                 clock=self.clock,
@@ -290,7 +326,14 @@ class GeoIngressOrchestrator:
             and not text.startswith("/")
         ):
             if latest_job.status == "awaiting_direct_parcel_query" and _looks_like_chunk_scoped_query(text):
-                intake = await self.geo_intake_agent.interpret(text)
+                intake = await self._interpret_text_or_reply(
+                    raw_text=text,
+                    chat_id=identity.conversation_identity,
+                    latest_job=latest_job,
+                    context="direct_parcel_chunk_scoped_query",
+                )
+                if isinstance(intake, PipelineResult):
+                    return intake
                 return await handle_new_task_request(
                     raw_text=text,
                     intake=intake,
@@ -336,16 +379,17 @@ class GeoIngressOrchestrator:
             and (latest_job is None or latest_job.status in {"completed", "failed", "partial", "cancelled"})
         ):
             direct_query = text.strip()
+            mode_only_inputs = {"кадастровый адрес", "cadastral address", "проверить lot/plan", "check lot/plan"}
             prompt_result = await start_direct_parcel_review_job(
                 raw_text=text,
                 chat_id=identity.conversation_identity,
                 task_repository=self.task_repository,
                 messaging_channel=self.messaging_channel,
                 clock=self.clock,
-                prompt_user=direct_query.lower() in {"РєР°РґР°СЃС‚СЂРѕРІС‹Р№ Р°РґСЂРµСЃ", "cadastral address"},
+                prompt_user=direct_query.lower() in mode_only_inputs,
                 language=self._language(),
             )
-            if direct_query.lower() in {"РєР°РґР°СЃС‚СЂРѕРІС‹Р№ Р°РґСЂРµСЃ", "cadastral address"}:
+            if direct_query.lower() in mode_only_inputs:
                 return prompt_result
             created_job = await self.task_repository.find_latest_job_for_chat(identity.conversation_identity)
             if created_job is None:
@@ -368,7 +412,14 @@ class GeoIngressOrchestrator:
                 language=self._language(),
             )
 
-        intake = await self.geo_intake_agent.interpret(text)
+        intake = await self._interpret_text_or_reply(
+            raw_text=text,
+            chat_id=identity.conversation_identity,
+            latest_job=latest_job,
+            context="default_text_interpretation",
+        )
+        if isinstance(intake, PipelineResult):
+            return intake
         intent = intake.intent.strip().lower()
 
         if intent in {"start", "show_start", "help", "show_help"}:
@@ -508,7 +559,6 @@ class GeoIngressOrchestrator:
         status_by_action = {
             "region": "awaiting_region_input",
             "chunk": "awaiting_chunk_input",
-            "fragment": "awaiting_fragment_input",
         }
         job = ProcessingJob(
             job_id=f"geo-{uuid.uuid4().hex[:12]}",
@@ -557,6 +607,78 @@ class GeoIngressOrchestrator:
             reply_text="Returned to main menu" if sent else "Main menu delivery failed",
         )
 
+    async def _interpret_text_or_reply(
+        self,
+        *,
+        raw_text: str,
+        chat_id: str,
+        latest_job: ProcessingJob | None,
+        context: str,
+    ) -> GeoIntakeInterpretation | PipelineResult:
+        """Run geo intake safely and degrade to a user-visible retry prompt on provider/runtime failures."""
+        try:
+            return await self.geo_intake_agent.interpret(raw_text)
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(
+                "GEO_INTAKE_AGENT_FAILED",
+                extra={
+                    "task": "geo_intake",
+                    "status": "failed",
+                    "context": context,
+                    "chat_id": chat_id,
+                    "error_summary": str(exc)[:200],
+                },
+            )
+            failed_job = await self._record_runtime_error(
+                latest_job=latest_job,
+                code="geo_intake_runtime_failed",
+                message=str(exc),
+                stage=context,
+            )
+            sent, _job = await send_message_safely(
+                messaging_channel=self.messaging_channel,
+                task_repository=self.task_repository,
+                clock=self.clock,
+                chat_id=chat_id,
+                text=_build_intake_retry_message(language=self._language()),
+                reply_markup=build_main_menu_keyboard(language=self._language()),
+                context="geo_intake_runtime_failed",
+                job=failed_job,
+            )
+            return PipelineResult(
+                status="degraded",
+                reply_text="Geo intake runtime failed" if sent else "Geo intake runtime failed and reply delivery degraded",
+                error_type="geo_intake_runtime_failed",
+            )
+
+    async def _record_runtime_error(
+        self,
+        *,
+        latest_job: ProcessingJob | None,
+        code: str,
+        message: str,
+        stage: str,
+    ) -> ProcessingJob | None:
+        """Persist a recoverable runtime error on the active job when one exists."""
+        if latest_job is None:
+            return None
+        updated_job = latest_job.model_copy(
+            update={
+                "errors": [
+                    *latest_job.errors,
+                    TaskError(
+                        code=code,
+                        message=message,
+                        stage=stage,
+                        recoverable=True,
+                    ),
+                ],
+                "updated_at": self.clock.now_iso(),
+            }
+        )
+        await self.task_repository.save_job(updated_job)
+        return updated_job
+
 
 def _looks_like_chunk_scoped_query(raw_text: str) -> bool:
     """Return True when direct parcel input includes an explicit chunk context."""
@@ -565,3 +687,10 @@ def _looks_like_chunk_scoped_query(raw_text: str) -> bool:
         token in lowered
         for token in ("parcel", "address", "lot plan", "lot/plan", "lot_plan", "lotplan", "cadastre", "кадастр", "адрес", "участок", "лот план")
     )
+
+
+def _build_intake_retry_message(*, language: str) -> str:
+    """Return a user-visible retry prompt for transient intake/LLM failures."""
+    if str(language or "ru").strip().lower() == "en":
+        return "The AI request could not be processed right now. Please resend your message in 1-2 minutes."
+    return "Сейчас не удалось обработать запрос через AI. Повторите сообщение через 1-2 минуты."

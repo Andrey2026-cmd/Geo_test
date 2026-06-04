@@ -141,8 +141,8 @@ async def test_telegram_client_sends_reply_markup_payload(monkeypatch):
     await client.send_message(
         chat_id="1",
         text="hello",
-        reply_markup={"keyboard": [[{"text": "Область"}]], "resize_keyboard": True},
+        reply_markup={"keyboard": [[{"text": "????"}]], "resize_keyboard": True},
     )
 
     assert captured["path"] == "/bottoken-value/sendMessage"
-    assert captured["json"]["reply_markup"]["keyboard"][0][0]["text"] == "Область"
+    assert captured["json"]["reply_markup"]["keyboard"][0][0]["text"] == "????"

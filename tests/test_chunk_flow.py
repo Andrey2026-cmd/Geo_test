@@ -4,7 +4,6 @@ from src.domain.geo import CadastralParcel, Coordinate, OfficialRegion, ParcelGe
 from src.domain.imagery import ImageryFrame
 from src.domain.jobs import ProcessingJob
 from src.services.geo_processing.chunk_flow import ensure_region_chunk_map, run_selected_chunks
-from src.use_cases.fragment_processing import Stage1PuzzlePlannerError
 
 
 class _FakeChunkMapRepository:
@@ -152,6 +151,7 @@ class _FakeResultExportSettingsProvider:
 class _FakeResultExporter:
     def __init__(self) -> None:
         self.chunk_review_rows = []
+        self.selected_chunk_lot_plan_rows = []
 
     async def export_rows(self, rows):
         return None
@@ -176,6 +176,9 @@ class _FakeResultExporter:
 
     async def append_or_update_parcel_review_rows(self, rows):
         return None
+
+    async def append_or_update_selected_chunk_lot_plan_rows(self, rows):
+        self.selected_chunk_lot_plan_rows.extend(rows)
 
 
 def _parcel(parcel_id: str, longitude: float, latitude: float) -> CadastralParcel:
@@ -232,7 +235,6 @@ async def test_run_selected_chunks_stores_exact_selected_chunk_image_before_stag
 
     monkeypatch.setattr("src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_cadastre_preview", _store_cadastre_preview)
     monkeypatch.setattr("src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_preview", _store_chunk_preview)
-    monkeypatch.setattr("src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_planned_fragments_preview", _store_planned_fragments_preview)
     imagery_provider = _FakeImageryProvider()
     object_storage = _FakeObjectStorage()
     job = ProcessingJob(
@@ -295,21 +297,24 @@ async def test_run_selected_chunks_stores_exact_selected_chunk_image_before_stag
         scoring_settings_provider=_FakeScoringSettingsProvider(),
         result_export_settings_provider=_FakeResultExportSettingsProvider(),
         result_exporter=_FakeResultExporter(),
-        spatial_planning_agent=_FakeSpatialPlanningAgent(),
         task_repository=type("TaskRepo", (), {"save_job": staticmethod(lambda job: __import__("asyncio").sleep(0))})(),
         now_iso="2026-05-18T10:00:00+00:00",
     )
 
     assert updated_job.source_image_fragment_id == "LOC123-chunk-001"
     assert updated_job.source_image_link == "https://drive.google.com/jobs/job-1/selected_chunks/Nerang_chunk 1_cadastre.png"
-    assert updated_job.stage1_planning_image_link == "https://drive.google.com/jobs/job-1/selected_chunks/Nerang_chunk 1_planned_fragments.png"
+    assert updated_job.stage1_planning_image_link is None
     assert updated_job.total_batches == 1
     assert updated_job.completed_batches == 1
     assert updated_job.failed_batch_index is None
     assert updated_job.batch_run_status == "completed"
+    assert updated_job.stage1_total_parcel_count == 2
+    assert updated_job.stage1_processed_parcel_count == 2
+    assert updated_job.stage1_last_batch_parcel_count == 2
+    assert updated_job.stage1_last_batch_candidate_count == 1
     assert imagery_provider.requested_fragment_ids[0] == "LOC123-chunk-001"
     assert all(not fragment_id.endswith("-planning") for fragment_id in imagery_provider.requested_fragment_ids)
-    assert any("/screening/" in path for path in object_storage.paths)
+    assert any("/03_Stage1_Candidates/" in path for path in object_storage.paths)
 
 
 @pytest.mark.asyncio
@@ -397,18 +402,18 @@ async def test_ensure_region_chunk_map_rebuilds_when_persisted_drive_link_is_mis
     )
 
     assert repo.saved is not None
-    assert rebuilt.map_image_link == "https://drive.google.com/Labrador/Район/Labrador_chunks.png"
-    assert object_storage.paths == ["Labrador/Район/Labrador_chunks.png"]
+    assert rebuilt.map_image_link == "https://drive.google.com/Labrador/01_Region_Chunks/Labrador_region_chunks.png"
+    assert object_storage.paths == ["Labrador/01_Region_Chunks/Labrador_region_chunks.png"]
 
 
 @pytest.mark.asyncio
 async def test_run_selected_chunks_marks_job_failed_for_deterministic_planner_error(monkeypatch):
-    async def _raise_planner(**_kwargs):
-        raise Stage1PuzzlePlannerError("planner failed deterministically")
+    def _raise_batch_builder(**_kwargs):
+        raise ValueError("batch builder failed deterministically")
 
     monkeypatch.setattr(
-        "src.services.geo_processing.chunk_flow.plan_chunk_puzzle_fragments",
-        _raise_planner,
+        "src.services.geo_processing.chunk_flow.build_stage1_fragments",
+        _raise_batch_builder,
     )
     async def _store_cadastre_preview(*, job_id, fragment, chunk, parcels, imagery_provider, object_storage, frame=None):
         preview_frame = (frame or await imagery_provider.fetch_frame(request=type("Request", (), {
@@ -442,7 +447,6 @@ async def test_run_selected_chunks_marks_job_failed_for_deterministic_planner_er
 
     monkeypatch.setattr("src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_cadastre_preview", _store_cadastre_preview)
     monkeypatch.setattr("src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_preview", _store_chunk_preview)
-    monkeypatch.setattr("src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_planned_fragments_preview", _store_planned_fragments_preview)
     imagery_provider = _FakeImageryProvider()
     object_storage = _FakeObjectStorage()
     repository = _FakeChunkMapRepository()
@@ -506,13 +510,12 @@ async def test_run_selected_chunks_marks_job_failed_for_deterministic_planner_er
         scoring_settings_provider=_FakeScoringSettingsProvider(),
         result_export_settings_provider=_FakeResultExportSettingsProvider(),
         result_exporter=_FakeResultExporter(),
-        spatial_planning_agent=_FakeSpatialPlanningAgent(),
         task_repository=type("TaskRepo", (), {"save_job": staticmethod(lambda job: __import__("asyncio").sleep(0))})(),
         now_iso="2026-05-18T10:00:00+00:00",
     )
 
     assert updated_job.status == "failed"
-    assert updated_job.errors[-1].code == "stage1_puzzle_planner_failed"
+    assert updated_job.errors[-1].code == "stage1_batch_builder_failed"
     assert updated_job.errors[-1].recoverable is False
     assert updated_chunk_map.chunks[0].status == "failed"
     assert repository.saved.chunks[0].status == "failed"

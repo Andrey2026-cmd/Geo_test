@@ -3,6 +3,8 @@
 This handoff records the live state after the current documentation and flow synchronization.
 For the canonical current summary, also see [PROJECT_STATUS_SUMMARY.md](PROJECT_STATUS_SUMMARY.md).
 
+Superseded by [NEXT_SESSION_HANDOFF_2026-05-21.md](NEXT_SESSION_HANDOFF_2026-05-21.md).
+
 ## 1. Current product state
 
 The backend now runs the final chunk-driven Geo-AI contour:

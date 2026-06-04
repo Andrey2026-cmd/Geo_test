@@ -147,6 +147,11 @@ class _FakeGeoIntakeAgent:
         )
 
 
+class _FailingGeoIntakeAgent(_FakeGeoIntakeAgent):
+    async def interpret(self, raw_text: str) -> GeoIntakeInterpretation:
+        raise ValueError("timeout: gemini structured provider unavailable")
+
+
 def _build_region(region_id: str, name: str, lon: float) -> OfficialRegion:
     return OfficialRegion(
         region_id=region_id,
@@ -397,10 +402,6 @@ def _stub_preview_renderers(monkeypatch):
         _fake_preview,
     )
     monkeypatch.setattr(
-        "src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_planned_fragments_preview",
-        _fake_preview,
-    )
-    monkeypatch.setattr(
         "src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_preview",
         _fake_preview,
     )
@@ -409,12 +410,19 @@ def _stub_preview_renderers(monkeypatch):
         _fake_preview,
     )
     monkeypatch.setattr(
-        "src.services.geo_processing.chunk_mode_flow.fetch_and_store_selected_chunk_planned_fragments_preview",
-        _fake_preview,
-    )
-    monkeypatch.setattr(
-        "src.services.geo_processing.direct_review_pipeline.fetch_and_store_fragment_preview",
-        _fake_fragment_preview,
+        "src.services.geo_processing.direct_review_pipeline.fetch_fragment_frame",
+        lambda **kwargs: __import__("asyncio").sleep(
+            0,
+            result=ImageryFrame(
+                fragment_id=str(kwargs["fragment"].fragment_id),
+                image_uri="https://example.com/fragment.jpg",
+                provider="fake_preview",
+                content_type="image/jpeg",
+                image_bytes=b"jpeg-bytes",
+                width_px=1800,
+                height_px=1200,
+            ),
+        ),
     )
 
 
@@ -445,6 +453,7 @@ class _FakeResultExporter:
         self.chunk_review_rows = []
         self.fragment_review_rows = []
         self.parcel_review_rows = []
+        self.selected_chunk_lot_plan_rows = []
 
     async def export_rows(self, rows):
         self.rows.extend(rows)
@@ -477,6 +486,9 @@ class _FakeResultExporter:
     async def append_or_update_parcel_review_rows(self, rows):
         self.parcel_review_rows.extend(rows)
 
+    async def append_or_update_selected_chunk_lot_plan_rows(self, rows):
+        self.selected_chunk_lot_plan_rows.extend(rows)
+
 
 def _normalized_payload(text: str) -> dict:
     return {
@@ -500,12 +512,6 @@ def _stub_spatial_planning_image(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _stub_selected_chunk_preview(monkeypatch):
-    async def _store_planned_fragments_preview(**kwargs):
-        return (
-            kwargs.get("frame"),
-            f"https://drive.google.com/{kwargs['job_id']}/selected_chunks/{kwargs['chunk'].region_name}_chunk {kwargs['chunk'].chunk_index}_planned_fragments.png",
-        )
-
     monkeypatch.setattr(
         "src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_cadastre_preview",
         lambda **kwargs: __import__("asyncio").sleep(0, result=(kwargs.get("frame"), f"https://drive.google.com/{kwargs['job_id']}/selected_chunks/{kwargs['chunk'].region_name}_chunk {kwargs['chunk'].chunk_index}_cadastre.png")),
@@ -513,10 +519,6 @@ def _stub_selected_chunk_preview(monkeypatch):
     monkeypatch.setattr(
         "src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_preview",
         lambda **kwargs: __import__("asyncio").sleep(0, result=(kwargs.get("frame"), f"https://drive.google.com/{kwargs['job_id']}/selected_chunks/{kwargs['chunk'].region_name}_chunk {kwargs['chunk'].chunk_index}.png")),
-    )
-    monkeypatch.setattr(
-        "src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_planned_fragments_preview",
-        _store_planned_fragments_preview,
     )
 
 
@@ -575,8 +577,7 @@ async def test_start_command_sends_onboarding_message():
     assert messenger.messages[0][2] is not None
     assert messenger.messages[0][2]["keyboard"][0][0]["text"] == "Район"
     assert messenger.messages[0][2]["keyboard"][0][1]["text"] == "Чанк"
-    assert messenger.messages[0][2]["keyboard"][1][0]["text"] == "Фрагмент"
-    assert messenger.messages[0][2]["keyboard"][1][1]["text"] == "Кадастровый"
+    assert messenger.messages[0][2]["keyboard"][1][0]["text"] == "Лот/план"
     assert messenger.messages[0][2]["keyboard"][2][0]["text"] == "Возврат"
 
 
@@ -632,6 +633,27 @@ async def test_new_task_command_builds_chunk_map_for_unique_region():
     assert len(messenger.messages) == 2
     assert "Район принят в обработку." in messenger.messages[0][1]
     assert "Карта чанков района готова." in messenger.messages[1][1]
+    assert messenger.messages[1][2]["keyboard"][0][0]["text"] == "Выбрать чанк"
+    assert messenger.messages[1][2]["keyboard"][1][0]["text"] == "Возврат"
+
+
+@pytest.mark.asyncio
+async def test_choose_chunk_button_prompts_for_chunk_number_after_chunk_map_ready():
+    orchestrator, messenger, repository, _chunk_repository = _build_orchestrator()
+
+    first_result = await orchestrator.handle_normalized_message(_normalized_payload("/new_task Carrara"))
+
+    assert first_result.status == "success"
+
+    second_result = await orchestrator.handle_normalized_message(_normalized_payload("Выбрать чанк"))
+
+    assert second_result.status == "success"
+    latest_job = await repository.find_latest_job_for_chat("5860759471")
+    assert latest_job is not None
+    assert latest_job.status == "awaiting_chunk_selection"
+    assert "Напишите номер чанка" in messenger.messages[-1][1]
+    assert messenger.messages[-1][2]["keyboard"][0][0]["text"] == "Выбрать чанк"
+    assert messenger.messages[-1][2]["keyboard"][1][0]["text"] == "Возврат"
 
 
 @pytest.mark.asyncio
@@ -649,12 +671,12 @@ async def test_direct_chunk_request_prompts_for_review_mode_then_processes_whole
     assert latest_job.selected_region_name == "Carrara"
     assert len(exporter.stage1_rows) == 0
     assert len(exporter.stage2_rows) == 0
-    assert len(messenger.messages) == 4
+    assert len(messenger.messages) == 3
     assert "Job ID:" in messenger.messages[0][1]
     assert latest_job.source_image_link is not None
-    assert latest_job.stage1_planning_image_link is not None
-    assert messenger.messages[3][2] is not None
-    assert messenger.messages[3][2]["keyboard"] is not None
+    assert latest_job.stage1_planning_image_link is None
+    assert messenger.messages[2][2] is not None
+    assert messenger.messages[2][2]["keyboard"] is not None
 
     second_result = await orchestrator.handle_normalized_message(_normalized_payload("whole chunk"))
 
@@ -666,11 +688,73 @@ async def test_direct_chunk_request_prompts_for_review_mode_then_processes_whole
     assert latest_job.selected_region_name == "Carrara"
     assert latest_job.stage1_candidate_count == 2
     assert latest_job.stage2_review_count == 2
-    assert latest_job.stage1_planning_image_link is not None
+    assert latest_job.stage1_planning_image_link is None
     assert len(exporter.stage1_rows) == 2
     assert len(exporter.stage2_rows) == 2
     assert len(exporter.chunk_review_rows) == 1
-    assert "Job ID:" in messenger.messages[2][1]
+    assert "Job ID:" in messenger.messages[1][1]
+
+
+@pytest.mark.asyncio
+async def test_whole_chunk_path_does_not_call_ai_puzzle_planner():
+    class _ExplodingPuzzlePlanner(_FakeSpatialPlanningAgent):
+        async def plan_chunk_puzzle_fragments(self, **_kwargs):
+            raise AssertionError("whole_chunk must not call AI puzzle planning")
+
+    exporter = _FakeResultExporter()
+    orchestrator, _messenger, repository, _chunk_repository = _build_orchestrator(
+        result_exporter=exporter,
+        spatial_planning_agent=_ExplodingPuzzlePlanner(),
+    )
+
+    first_result = await orchestrator.handle_normalized_message(_normalized_payload("/new_task Carrara chunk 1"))
+    second_result = await orchestrator.handle_normalized_message(_normalized_payload("whole chunk"))
+
+    assert first_result.status == "success"
+    assert second_result.status == "success"
+    latest_job = await repository.find_latest_job_for_chat("5860759471")
+    assert latest_job is not None
+    assert latest_job.status == "completed"
+    assert len(exporter.chunk_review_rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_duplicate_whole_chunk_delivery_while_queued_does_not_start_parallel_run(monkeypatch):
+    async def _should_not_run(**_kwargs):
+        raise AssertionError("duplicate queued whole_chunk event must not start another conveyor")
+
+    monkeypatch.setattr(
+        "src.services.geo_processing.chunk_mode_flow.run_selected_chunks",
+        _should_not_run,
+    )
+    repository = _FakeTaskRepository()
+    queued_job = ProcessingJob(
+        job_id="geo-running-1",
+        chat_id="5860759471",
+        status="queued",
+        raw_user_input="/new_task Carrara chunk 1",
+        requested_regions=["Carrara"],
+        selected_region_name="Carrara",
+        selected_region_id="LOC123",
+        selected_chunk_ids=[1],
+        selection_mode="whole_chunk",
+        completed_batches=1,
+        total_batches=3,
+        batch_run_status="running",
+        created_at="2026-05-18T10:00:00+00:00",
+        updated_at="2026-05-18T10:00:00+00:00",
+    )
+    await repository.save_job(queued_job)
+    orchestrator, messenger, repository, _chunk_repository = _build_orchestrator(repository=repository)
+
+    result = await orchestrator.handle_normalized_message(_normalized_payload("whole chunk"))
+
+    assert result.status == "success"
+    latest_job = await repository.find_latest_job_for_chat("5860759471")
+    assert latest_job is not None
+    assert latest_job.job_id == "geo-running-1"
+    assert latest_job.status == "queued"
+    assert messenger.messages
 
 
 @pytest.mark.asyncio
@@ -691,7 +775,7 @@ async def test_new_task_region_parcel_fetch_failure_becomes_controlled_failed_re
     assert "РєР°РґР°СЃС‚СЂРѕРІС‹Рµ СѓС‡Р°СЃС‚РєРё" in messenger.messages[-1][1].lower() or "кадастровые участки" in messenger.messages[-1][1].lower()
 
 @pytest.mark.asyncio
-async def test_russian_chunk_phrase_prompts_for_mode_then_allows_ai_fragment_review():
+async def test_russian_chunk_phrase_prompts_for_mode_then_allows_multi_lot_plan_review():
     exporter = _FakeResultExporter()
     orchestrator, messenger, repository, _chunk_repository = _build_orchestrator(result_exporter=exporter)
 
@@ -704,17 +788,21 @@ async def test_russian_chunk_phrase_prompts_for_mode_then_allows_ai_fragment_rev
     assert latest_job is not None
     assert latest_job.selected_chunk_ids == [1]
     assert latest_job.status == "awaiting_selection_mode"
-    assert len(messenger.messages) == 4
+    assert len(messenger.messages) == 3
 
-    second_result = await orchestrator.handle_normalized_message(_normalized_payload("AI fragment 1"))
+    second_result = await orchestrator.handle_normalized_message(_normalized_payload("parcel"))
 
     assert second_result.status == "success"
+
+    third_result = await orchestrator.handle_normalized_message(_normalized_payload("1RP100001, 2RP100001"))
+
+    assert third_result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
-    assert latest_job.status == "completed"
-    assert "fragment-001" in latest_job.source_image_fragment_id
-    assert latest_job.source_image_link == "https://example.com/Carrara_chunk_1_fragment_1.png"
-    assert len(exporter.fragment_review_rows) == 1
+    assert latest_job.status == "awaiting_selection_mode"
+    assert latest_job.selection_mode == "cadastral_parcel"
+    assert latest_job.selected_parcel_ids == []
+    assert len(exporter.parcel_review_rows) == 2
     assert exporter.stage2_rows == []
 
 
@@ -726,15 +814,15 @@ async def test_chunk_mode_back_button_returns_user_to_review_menu():
     first_result = await orchestrator.handle_normalized_message(_normalized_payload("/new_task Carrara chunk 1"))
 
     assert first_result.status == "success"
-    second_result = await orchestrator.handle_normalized_message(_normalized_payload("Фрагмент"))
+    second_result = await orchestrator.handle_normalized_message(_normalized_payload("parcel"))
 
     assert second_result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
     assert latest_job.status == "awaiting_selection_mode"
-    assert len(messenger.messages) == 5
-    assert messenger.messages[4][2] is not None
-    assert messenger.messages[4][2]["keyboard"] is not None
+    assert len(messenger.messages) == 4
+    assert messenger.messages[3][2] is not None
+    assert messenger.messages[3][2]["keyboard"] is not None
 
 
     third_result = await orchestrator.handle_normalized_message(_normalized_payload("Возврат"))
@@ -743,9 +831,9 @@ async def test_chunk_mode_back_button_returns_user_to_review_menu():
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
     assert latest_job.status == "cancelled"
-    assert len(messenger.messages) == 6
-    assert messenger.messages[5][2] is not None
-    assert messenger.messages[5][2]["keyboard"] is not None
+    assert len(messenger.messages) == 5
+    assert messenger.messages[4][2] is not None
+    assert messenger.messages[4][2]["keyboard"] is not None
 
 
 @pytest.mark.asyncio
@@ -765,12 +853,14 @@ async def test_chunk_mode_allows_parcel_review_with_cadastre_named_source_image(
     assert second_result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
-    assert latest_job.status == "completed"
-    assert latest_job.selected_parcel_id == "parcel-001"
-    assert latest_job.source_image_link == "https://example.com/Carrara_chunk_1_cadastre_parcel-001.png"
+    assert latest_job.status == "awaiting_selection_mode"
+    assert latest_job.selected_parcel_id is None
+    assert latest_job.selection_mode == "cadastral_parcel"
+    assert latest_job.source_image_link == "https://example.com/LOC123-chunk-001.jpg"
     assert len(exporter.parcel_review_rows) == 1
     assert exporter.stage2_rows == []
-    assert len(messenger.messages) == 6
+    assert len(messenger.messages) == 5
+    assert messenger.messages[-1][2] is not None
 
 
 @pytest.mark.asyncio
@@ -778,7 +868,7 @@ async def test_direct_cadastral_button_starts_query_prompt_without_chunk_process
     exporter = _FakeResultExporter()
     orchestrator, messenger, repository, _chunk_repository = _build_orchestrator(result_exporter=exporter)
 
-    result = await orchestrator.handle_normalized_message(_normalized_payload("Кадастровый адрес"))
+    result = await orchestrator.handle_normalized_message(_normalized_payload("Проверить lot/plan"))
 
     assert result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
@@ -788,7 +878,7 @@ async def test_direct_cadastral_button_starts_query_prompt_without_chunk_process
     assert len(messenger.messages) == 1
     assert "lot/plan" in messenger.messages[0][1].lower()
     assert messenger.messages[0][2] is not None
-    assert messenger.messages[0][2]["keyboard"][0][0]["text"] == "Район"
+    assert messenger.messages[0][2]["keyboard"][0][0]["text"] == "Возврат"
 
 
 @pytest.mark.asyncio
@@ -796,13 +886,13 @@ async def test_main_menu_cadastral_button_starts_direct_query_prompt():
     exporter = _FakeResultExporter()
     orchestrator, messenger, repository, _chunk_repository = _build_orchestrator(result_exporter=exporter)
 
-    result = await orchestrator.handle_normalized_message(_normalized_payload("Кадастровый"))
+    result = await orchestrator.handle_normalized_message(_normalized_payload("Лот/план"))
 
     assert result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
     assert latest_job.status == "awaiting_direct_parcel_query"
-    assert messenger.messages[-1][2]["keyboard"][2][0]["text"] == "Возврат"
+    assert messenger.messages[-1][2]["keyboard"][0][0]["text"] == "Возврат"
 
 
 @pytest.mark.asyncio
@@ -820,11 +910,13 @@ async def test_direct_cadastral_query_runs_without_prior_region_processing():
     assert latest_job.selected_chunk_ids == []
     assert latest_job.selected_parcel_id == "parcel-001"
     assert len(exporter.parcel_review_rows) == 1
-    assert exporter.parcel_review_rows[0].review_mode == "cadastral_parcel"
+    assert exporter.parcel_review_rows[0].review_mode == "кадастровый участок"
     assert exporter.parcel_review_rows[0].chunk_id == "LOC123"
     assert exporter.parcel_review_rows[0].source_image_link is not None
     assert len(messenger.messages) == 2
-    assert "точечный кадастровый анализ" in messenger.messages[-1][1].lower()
+    assert "точечная проверка lot/plan" in messenger.messages[-1][1].lower()
+    assert "обнаружено:" in messenger.messages[-1][1].lower()
+    assert "приоритет:" in messenger.messages[-1][1].lower()
 
 
 @pytest.mark.asyncio
@@ -850,13 +942,14 @@ async def test_chunk_mode_accepts_plain_lot_plan_after_parcel_mode_selection():
     assert third_result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
-    assert latest_job.status == "completed"
-    assert latest_job.selected_parcel_id == "parcel-001"
+    assert latest_job.status == "awaiting_selection_mode"
+    assert latest_job.selected_parcel_id is None
+    assert latest_job.selection_mode == "cadastral_parcel"
     assert len(exporter.parcel_review_rows) == 1
 
 
 @pytest.mark.asyncio
-async def test_chunk_mode_accepts_plain_fragment_number_after_fragment_mode_selection():
+async def test_chunk_mode_accepts_plain_multi_lot_plan_after_parcel_mode_selection():
     exporter = _FakeResultExporter()
     orchestrator, messenger, repository, _chunk_repository = _build_orchestrator(result_exporter=exporter)
 
@@ -864,21 +957,49 @@ async def test_chunk_mode_accepts_plain_fragment_number_after_fragment_mode_sele
 
     assert first_result.status == "success"
 
-    second_result = await orchestrator.handle_normalized_message(_normalized_payload("fragment"))
+    second_result = await orchestrator.handle_normalized_message(_normalized_payload("parcel"))
 
     assert second_result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
     assert latest_job.status == "awaiting_selection_mode"
-    assert latest_job.selection_mode == "ai_fragment"
+    assert latest_job.selection_mode == "cadastral_parcel"
 
-    third_result = await orchestrator.handle_normalized_message(_normalized_payload("1"))
+    third_result = await orchestrator.handle_normalized_message(_normalized_payload("1RP100001,2RP100001"))
 
     assert third_result.status == "success"
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
-    assert latest_job.status == "completed"
-    assert latest_job.selected_fragment_index == 1
+    assert latest_job.status == "awaiting_selection_mode"
+    assert latest_job.selection_mode == "cadastral_parcel"
+    assert latest_job.selected_parcel_ids == []
+    assert len(exporter.parcel_review_rows) == 2
+
+
+@pytest.mark.asyncio
+async def test_chunk_mode_allows_consecutive_lot_plan_reviews_without_reselecting_chunk():
+    exporter = _FakeResultExporter()
+    orchestrator, messenger, repository, _chunk_repository = _build_orchestrator(result_exporter=exporter)
+
+    first_result = await orchestrator.handle_normalized_message(_normalized_payload("/new_task Carrara chunk 1"))
+    assert first_result.status == "success"
+
+    second_result = await orchestrator.handle_normalized_message(_normalized_payload("parcel"))
+    assert second_result.status == "success"
+
+    third_result = await orchestrator.handle_normalized_message(_normalized_payload("1RP100001"))
+    assert third_result.status == "success"
+
+    fourth_result = await orchestrator.handle_normalized_message(_normalized_payload("2RP100001"))
+    assert fourth_result.status == "success"
+
+    latest_job = await repository.find_latest_job_for_chat("5860759471")
+    assert latest_job is not None
+    assert latest_job.status == "awaiting_selection_mode"
+    assert latest_job.selection_mode == "cadastral_parcel"
+    assert latest_job.selected_chunk_ids == [1]
+    assert len(exporter.parcel_review_rows) == 2
+    assert messenger.messages[-1][2] is not None
 
 
 @pytest.mark.asyncio
@@ -1024,6 +1145,96 @@ async def test_failed_whole_chunk_job_accepts_retry_batch_command(monkeypatch):
     assert latest_job.failed_batch_index is None
     assert len(messenger.messages) == 2
     assert "батч 2" in messenger.messages[0][1]
+
+@pytest.mark.asyncio
+async def test_whole_chunk_flow_emits_batch_progress_message(monkeypatch):
+    async def _progress_selected_chunks(**kwargs):
+        progress_callback = kwargs["progress_callback"]
+        pending_job = kwargs["job"].model_copy(
+            update={
+                "status": "queued",
+                "stage1_total_parcel_count": 40,
+                "stage1_processed_parcel_count": 0,
+                "stage1_current_batch_parcel_count": 20,
+                "stage1_last_batch_parcel_count": 20,
+                "stage1_last_batch_candidate_count": 0,
+                "stage1_candidate_count": 0,
+                "stage2_review_count": 0,
+                "completed_batches": 0,
+                "total_batches": 2,
+                "current_batch_index": 1,
+                "batch_run_status": "stage1_running",
+            }
+        )
+        await progress_callback(
+            pending_job.model_copy(
+                update={
+                    "status": "partial",
+                    "stage1_processed_parcel_count": 20,
+                    "stage1_last_batch_candidate_count": 3,
+                    "stage1_candidate_count": 3,
+                    "stage2_review_count": 1,
+                    "completed_batches": 1,
+                    "current_batch_index": 2,
+                    "batch_run_status": "stage1_running",
+                }
+            )
+        )
+        completed_job = pending_job.model_copy(
+            update={
+                "status": "completed",
+                "stage1_processed_parcel_count": 40,
+                "stage1_last_batch_candidate_count": 2,
+                "stage1_candidate_count": 5,
+                "stage2_review_count": 2,
+                "completed_batches": 2,
+                "current_batch_index": 2,
+                "batch_run_status": "completed",
+            }
+        )
+        return completed_job, kwargs["chunk_map"]
+
+    monkeypatch.setattr(
+        "src.services.geo_processing.chunk_mode_flow.run_selected_chunks",
+        _progress_selected_chunks,
+    )
+    repository = _FakeTaskRepository()
+    chunk_repository = _FakeRegionChunkMapRepository()
+    await chunk_repository.save_chunk_map(
+        RegionChunkMap(
+            region_id="LOC123",
+            region_name="Carrara",
+            chunk_layout_version="chunk_layout_v2_backend",
+            total_parcel_count=2,
+            chunk_count=1,
+            chunks=[
+                RegionChunk(
+                    chunk_id="LOC123-chunk-001",
+                    chunk_index=1,
+                    region_id="LOC123",
+                    region_name="Carrara",
+                    parcel_ids=["parcel-001", "parcel-002"],
+                    parcel_count=2,
+                    bbox_min=Coordinate(longitude=153.36, latitude=-28.02),
+                    bbox_max=Coordinate(longitude=153.37, latitude=-28.01),
+                    status="not_started",
+                )
+            ],
+        )
+    )
+    orchestrator, messenger, repository, _chunk_repository = _build_orchestrator(
+        repository=repository,
+        chunk_repository=chunk_repository,
+    )
+
+    await orchestrator.handle_normalized_message(_normalized_payload("/new_task Carrara chunk 1"))
+    result = await orchestrator.handle_normalized_message(_normalized_payload("whole chunk"))
+
+    assert result.status == "success"
+    assert any("Прогресс обработки чанка." in text for _chat_id, text, _keyboard in messenger.messages)
+    assert any("Лот/планов в батче: 20" in text for _chat_id, text, _keyboard in messenger.messages)
+    assert any("Кандидатов в батче: 3" in text for _chat_id, text, _keyboard in messenger.messages)
+
 
 @pytest.mark.asyncio
 async def test_failed_whole_chunk_completion_exposes_recovery_keyboard(monkeypatch):
@@ -1185,9 +1396,11 @@ async def test_ambiguous_region_still_requests_confirmation_then_prompts_for_mod
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
     assert latest_job.status == "awaiting_selection_mode"
-    assert len(messenger.messages) == 6
-    assert "Job ID:" in messenger.messages[5][1]
-    assert "whole chunk" in messenger.messages[5][1]
+    assert len(messenger.messages) == 5
+    assert len(exporter.selected_chunk_lot_plan_rows) == 2
+    assert "Job ID:" in messenger.messages[4][1]
+    assert "Чанк выбран." in messenger.messages[4][1]
+    assert "Проверить lot/plan" in messenger.messages[4][1]
 
     fourth_result = await orchestrator.handle_normalized_message(_normalized_payload("whole chunk"))
 
@@ -1232,9 +1445,11 @@ async def test_confirmation_with_selected_chunk_prompts_for_mode_then_processes(
     assert len(exporter.stage2_rows) == 0
     assert exporter.fragment_review_rows == []
     assert exporter.parcel_review_rows == []
-    assert len(messenger.messages) == 4
+    assert len(exporter.selected_chunk_lot_plan_rows) == 2
+    assert len(messenger.messages) == 3
     assert "Job ID:" in messenger.messages[0][1]
-    assert "whole chunk" in messenger.messages[3][1]
+    assert "Чанк выбран." in messenger.messages[2][1]
+    assert "Проверить lot/plan" in messenger.messages[2][1]
 
     second_result = await orchestrator.handle_normalized_message(_normalized_payload("whole chunk"))
 
@@ -1261,7 +1476,7 @@ async def test_direct_chunk_request_with_no_findings_keeps_zero_exports():
     latest_job = await repository.find_latest_job_for_chat("5860759471")
     assert latest_job is not None
     assert latest_job.status == "awaiting_selection_mode"
-    assert len(messenger.messages) == 4
+    assert len(messenger.messages) == 3
 
     second_result = await orchestrator.handle_normalized_message(_normalized_payload("whole chunk"))
 
@@ -1347,3 +1562,18 @@ async def test_result_command_reports_two_stage_export_when_available():
 
     assert result.status == "success"
     assert "Job ID: geo-1" in messenger.messages[0][1]
+
+
+@pytest.mark.asyncio
+async def test_geo_intake_failure_returns_degraded_reply_instead_of_raising():
+    orchestrator, messenger, _repository, _chunk_repository = _build_orchestrator(
+        intake_agent=_FailingGeoIntakeAgent(),
+    )
+
+    result = await orchestrator.handle_normalized_message(_normalized_payload("Carrara"))
+
+    assert result.status == "degraded"
+    assert result.error_type == "geo_intake_runtime_failed"
+    assert messenger.messages
+    assert "обработать запрос через AI" in messenger.messages[-1][1]
+    assert messenger.messages[-1][2] is not None

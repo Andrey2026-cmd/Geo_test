@@ -32,7 +32,7 @@ The system is designed around parcel-level findings and review-mode-aware export
 
 Current operational flow:
 
-`Telegram -> FastAPI webhook -> geo intake -> official region resolve -> cadastral parcel fetch -> persistent chunk map build/reuse -> client chunk selection -> chunk mode choice -> selected-chunk planning -> whole-chunk Stage 1 screening OR AI-fragment Stage 2 review OR parcel/address Stage 2 review -> imagery fetch -> vision analysis -> backend scoring -> Google Drive artifact storage -> Google Sheets export -> Telegram status/result messaging`
+`Telegram -> FastAPI webhook -> geo intake -> official region resolve -> cadastral parcel fetch -> persistent chunk map build/reuse -> client chunk selection -> execution mode choice -> whole-chunk Stage 1 batch screening OR direct review -> imagery fetch -> vision analysis -> backend scoring -> Google Drive artifact storage -> Google Sheets export -> Telegram status/result messaging`
 
 Region chunking is backend-deterministic.
 The AI spatial planning agent is only used inside the selected chunk.
@@ -40,6 +40,12 @@ The client can choose the three review modes after chunk selection:
 - `whole_chunk`
 - `ai_fragment`
 - `cadastral_parcel`
+
+Current Telegram UX:
+
+- after chunk selection the user sees execution-focused actions, not fragment planning choices;
+- whole-chunk execution shows batch progress after each completed batch;
+- failed whole-chunk jobs expose recovery actions only when there is a failed batch to resume.
 
 Current bounded AI agents:
 - `geo_intake_agent`
@@ -905,7 +911,7 @@ Files:
 - `chunk_flow.py`
   - region chunk map creation, chunk selection routing, and whole-chunk execution orchestration helpers.
 - `chunk_mode_flow.py`
-  - chunk-mode dispatcher for whole chunk, AI fragment, and cadastral parcel review modes.
+  - chunk-mode dispatcher for whole chunk, direct parcel/address review, batch progress messaging, and recovery actions.
 - `direct_review_pipeline.py`
   - direct backend review pipeline that routes `ai_fragment` into `FragmentReview` and `cadastral_parcel` into `ParcelReview`.
 - `ingress_orchestrator.py`
@@ -926,11 +932,11 @@ Files:
 - `stage1_candidate_pipeline.py`
   - batched Stage 1 candidate screening pipeline with buffered Sheets and bounded Drive upload queue.
 - `stage1_fragment_planner.py`
-  - backend helpers for deterministic Stage 1 puzzle groups.
+  - backend helpers for deterministic Stage 1 lot/plan batch groups.
 - `spatial_planning.py`
-  - backend orchestration helpers for region chunk planning and chunk puzzle planning.
+  - backend orchestration helpers for region chunk planning and selected-chunk preview routing.
 - `two_stage_region_pipeline.py`
-  - backend-owned two-stage region screening pipeline that keeps Stage 1/2 internal flow and exports customer-facing fragment summaries into `ChunkReview`.
+  - backend-owned two-stage region screening pipeline that keeps Stage 1/2 internal flow, emits batch progress, and exports customer-facing fragment summaries into `ChunkReview`.
 
 #### `src/services/pubsub/`
 

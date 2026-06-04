@@ -28,7 +28,7 @@ def build_stage1_candidate_rows(
                 job_id=job_id,
                 region_name=region_name,
                 parcel_id=result.parcel_id,
-                address_text=_address_text(parcel),
+                address_text=_address_text(parcel, language=language),
                 stage1_candidate_signals=_join_values(result.applied_feature_keys),
                 stage1_candidate_reason=_localize_stage1_reason(result, language=language),
                 screening_confidence=result.confidence,
@@ -60,7 +60,7 @@ def build_stage2_review_rows(
                 job_id=job_id,
                 region_name=region_name,
                 parcel_id=result.parcel_id,
-                address_text=_address_text(parcel),
+                address_text=_address_text(parcel, language=language),
                 stage1_candidate_signals=_join_values(result.stage1_candidate_signals),
                 stage2_final_signals=_join_values(result.stage2_final_signals),
                 ai_certainty=_localize_ai_certainty(result.ai_certainty_decision, language=language),
@@ -83,16 +83,16 @@ def _normalize_language(language: str | None) -> str:
     return normalized if normalized in {"ru", "en"} else "ru"
 
 
-def _address_text(parcel: CadastralParcel | None) -> str:
+def _address_text(parcel: CadastralParcel | None, *, language: str) -> str:
     if parcel is None:
-        return "Address unavailable"
+        return "Адрес недоступен" if language == "ru" else "Address unavailable"
     address_text = str(parcel.address_text or "").strip()
     if address_text:
         return address_text
     lot_plan = str(parcel.lot_plan or "").strip()
     if lot_plan:
-        return f"Lot/Plan {lot_plan}"
-    return "Address unavailable"
+        return f"Лот/план {lot_plan}" if language == "ru" else f"Lot/Plan {lot_plan}"
+    return "Адрес недоступен" if language == "ru" else "Address unavailable"
 
 
 def _join_values(values: list[str]) -> str:

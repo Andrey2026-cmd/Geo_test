@@ -10,6 +10,136 @@ For the current project truth, use [PROJECT_STATUS_SUMMARY.md](PROJECT_STATUS_SU
 - Quork 2 is closed at the AI/scoring/export core level.
 - Quork 3 is the remaining focus for final demo polish, validation, and handoff packaging.
 
+## 2026-05-22 - Whole-chunk bug-fix pass from live logs, Telegram, Sheets, and Drive evidence
+
+### Step name
+
+Fixed the confirmed production bugs in the whole-chunk conveyor state handling, Stage 1 image-link backfill, and shared-drive folder reuse.
+
+### Summary
+
+Today's work used real evidence instead of assumptions:
+
+- Cloud Run logs from the live backend;
+- Telegram whole-chunk conversation;
+- CSV exports from Google Sheets;
+- current Stage 2 rows for job `geo-a68dfb445a04`.
+
+The live evidence confirmed that the conveyor itself was working, but several production bugs remained around artifacts and final state:
+
+- the Drive adapter could duplicate same-name folders because existing folders were not reliably found in shared drives;
+- final Telegram summary could show `Stage 1 processed lot/plans: 0` after a successful whole-chunk run;
+- `Stage1Candidates` rows could remain in `uploading` with missing `screening_image_link`;
+- `Stage2Review` rows could be exported before Stage 1 upload backfill finished, so `screening_image_link` could be empty there too.
+
+Implementation changes completed:
+
+- shared-drive searches in the Google Drive adapter were hardened so existing folders/files can be found and reused;
+- whole-chunk final job state now preserves the Stage 1 counters needed by the final Telegram summary;
+- Stage 1 upload backfill is now synchronized into Sheets and in-memory pipeline state before the Stage 2 rows for the same batch are exported;
+- regression tests were expanded to assert that:
+  - final job state keeps the Stage 1 processed counts;
+  - Stage 1 candidate rows reach `uploaded`;
+  - Stage 2 rows receive `screening_image_link`.
+
+### Changed files
+
+- `src/adapters/storage/google_drive/drive_storage_adapter.py`
+- `src/services/geo_processing/chunk_flow.py`
+- `src/services/geo_processing/two_stage_region_pipeline.py`
+- `tests/test_google_drive_object_storage.py`
+- `tests/test_chunk_flow.py`
+- `tests/test_two_stage_region_pipeline.py`
+- `docs/NEXT_SESSION_HANDOFF_2026-05-22.md`
+- `docs/PROJECT_WORK_REPORT.md`
+
+### Verification status
+
+Commands run for this step:
+
+- `python -m compileall src tests`
+- `python -m pytest tests/test_chunk_flow.py tests/test_geo_ingress_orchestrator.py tests/test_task_status_messages.py tests/test_two_stage_region_pipeline.py tests/test_two_stage_result_exports.py tests/test_lot_plan_batch_architecture.py -q`
+
+Latest verification outcome:
+
+- compileall passed
+- targeted pytest passed: `50 passed in 1.98s`
+
+### Next recommended step
+
+Run one new live Telegram whole-chunk execution and verify:
+
+1. Drive reuses one region folder instead of creating another duplicate folder with the same name
+2. `Stage1Candidates` rows finish with uploaded screening links
+3. `Stage2Review` rows include `screening_image_link`
+4. final Telegram summary shows the correct processed Stage 1 lot-plan count
+5. export language is consistent for the configured language
+
+## 2026-05-21 - Batch-progress UX, lot_plan selection, and docs sync
+
+### Step name
+
+Synced the documentation set with the current batch-oriented whole-chunk flow and the updated Telegram/user-facing review contract.
+
+### Summary
+
+The live backend now reflects the following operational truth:
+
+- whole-chunk processing is backend-owned and deterministic;
+- the selected chunk is processed as ordered lot/plan batches of 20 parcels each;
+- the AI planner is no longer used to split a selected chunk into whole-chunk execution fragments;
+- the client now sees batch progress after each completed batch;
+- failed whole-chunk runs expose recovery actions:
+  - `retry batch`
+  - `restart chunk`
+- chunk-level parcel selection uses stable `lot_plan` values instead of temporary local numbering;
+- direct cadastral review supports a single `lot_plan`, an address, or multiple targets in one request;
+- the chunk selection menu now focuses on execution actions instead of fragment terminology.
+
+Documentation updates made in this pass:
+
+- `README.md` now reflects the current execution-mode flow.
+- `docs/PROJECT_STATUS_SUMMARY.md` now reflects the batch conveyor, the progress messages, and the chunk menu truth.
+- `docs/PROJECT_SOURCE_REFERENCE.md` now describes the backend-owned lot/plan batching contour and the current geo-processing responsibilities.
+- `docs/GOOGLE_SHEETS_CONFIGURATION.md` now keeps the review-mode tabs and internal/debug tabs aligned with the live export contract.
+- `docs/TESTS_REFERENCE.md` now covers the batch-progress and lot_plan-oriented orchestration tests.
+- `docs/NEXT_SESSION_HANDOFF_2026-05-21.md` was created for the new session handoff truth.
+
+Implementation files touched in this phase:
+
+- `src/domain/jobs/models.py`
+- `src/services/geo_processing/chunk_flow.py`
+- `src/services/geo_processing/chunk_mode_flow.py`
+- `src/services/geo_processing/two_stage_region_pipeline.py`
+- `src/use_cases/task_status/status_messages.py`
+- `src/use_cases/task_status/__init__.py`
+- `tests/test_task_status_messages.py`
+- `tests/test_geo_ingress_orchestrator.py`
+
+### Verification status
+
+Commands run for this step:
+
+- `python -m compileall src tests`
+- `pytest tests/test_chunk_flow.py tests/test_two_stage_region_pipeline.py tests/test_task_status_messages.py tests/test_geo_ingress_orchestrator.py -q`
+
+Latest verification outcome:
+
+- compileall passed
+- targeted pytest passed: `34 passed`
+
+### Next recommended step
+
+Run one live Telegram smoke test with the current deployed revision:
+
+1. select a region
+2. select a chunk
+3. run `whole chunk`
+4. confirm batch-progress messages are delivered
+5. confirm failed-batch recovery actions appear only when `failed_batch_index` is present
+6. confirm `lot_plan` / address direct review still works for single and multi-target input
+7. confirm Drive and Sheets artifacts still follow the current naming and row contracts
+
 ## 2026-05-20 - Google Sheets export split by review mode
 
 ### Step name

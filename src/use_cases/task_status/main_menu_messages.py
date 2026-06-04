@@ -6,13 +6,13 @@ from src.domain.jobs import ProcessingJob
 MAIN_MENU_REGION_RU = "Район"
 MAIN_MENU_CHUNK_RU = "Чанк"
 MAIN_MENU_FRAGMENT_RU = "Фрагмент"
-MAIN_MENU_CADASTRAL_RU = "Кадастровый"
+MAIN_MENU_CADASTRAL_RU = "Лот/план"
 MAIN_MENU_BACK_RU = "Возврат"
 
 MAIN_MENU_REGION_EN = "Region"
 MAIN_MENU_CHUNK_EN = "Chunk"
 MAIN_MENU_FRAGMENT_EN = "Fragment"
-MAIN_MENU_CADASTRAL_EN = "Cadastral"
+MAIN_MENU_CADASTRAL_EN = "Lot/Plan"
 MAIN_MENU_BACK_EN = "Back"
 
 
@@ -21,13 +21,13 @@ def build_main_menu_keyboard(*, language: str = "ru") -> dict[str, object]:
     if _is_english(language):
         rows = [
             [{"text": MAIN_MENU_REGION_EN}, {"text": MAIN_MENU_CHUNK_EN}],
-            [{"text": MAIN_MENU_FRAGMENT_EN}, {"text": MAIN_MENU_CADASTRAL_EN}],
+            [{"text": MAIN_MENU_CADASTRAL_EN}],
             [{"text": MAIN_MENU_BACK_EN}],
         ]
     else:
         rows = [
             [{"text": MAIN_MENU_REGION_RU}, {"text": MAIN_MENU_CHUNK_RU}],
-            [{"text": MAIN_MENU_FRAGMENT_RU}, {"text": MAIN_MENU_CADASTRAL_RU}],
+            [{"text": MAIN_MENU_CADASTRAL_RU}],
             [{"text": MAIN_MENU_BACK_RU}],
         ]
     return {"keyboard": rows, "resize_keyboard": True, "one_time_keyboard": False}
@@ -47,7 +47,6 @@ def build_menu_input_prompt(*, menu_action: str, language: str = "ru") -> str:
         prompts = {
             "region": "Enter a Queensland suburb, for example: Carrara.",
             "chunk": "Enter a suburb and chunk, for example: Carrara chunk 2. If the suburb has no chunk map yet, I will prepare it first.",
-            "fragment": "Enter suburb, chunk and fragment, for example: Carrara chunk 2 fragment 5.",
             "cadastral": "Enter a lot/plan or address. You can also include suburb and chunk if you already know them.",
         }
     else:
@@ -76,11 +75,13 @@ def normalize_main_menu_action(raw_text: str) -> str | None:
         MAIN_MENU_FRAGMENT_RU.lower(): "fragment",
         MAIN_MENU_CADASTRAL_RU.lower(): "cadastral",
         "кадастровый адрес": "cadastral",
+        "лот/план": "cadastral",
         MAIN_MENU_BACK_RU.lower(): "back",
         MAIN_MENU_REGION_EN.lower(): "region",
         MAIN_MENU_CHUNK_EN.lower(): "chunk",
         MAIN_MENU_FRAGMENT_EN.lower(): "fragment",
         MAIN_MENU_CADASTRAL_EN.lower(): "cadastral",
+        "lot/plan": "cadastral",
         MAIN_MENU_BACK_EN.lower(): "back",
     }
     return mapping.get(normalized)
