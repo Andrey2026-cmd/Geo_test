@@ -8,6 +8,8 @@ from src.domain.geo import CadastralParcel, Coordinate, MapFragment, ParcelGeome
 from src.domain.imagery import ImageryFrame
 from src.services.geo_processing.selected_chunk_preview import (
     _parcel_display_label,
+    _project_x,
+    _project_y,
     render_selected_chunk_cadastre_preview,
     render_selected_chunk_preview,
 )
@@ -68,9 +70,10 @@ def test_selected_chunk_preview_renders_only_chunk_overlay():
     )
 
     assert rendered.startswith(b"\x89PNG")
+    source_image = PILImage.open(BytesIO(frame.image_bytes)).convert("RGB")
     rendered_image = PILImage.open(BytesIO(rendered)).convert("RGB")
     assert rendered_image.getpixel((30, 30)) != (163, 163, 163)
-    assert rendered_image.getpixel((400, 300)) == (163, 163, 163)
+    assert rendered_image.getpixel((400, 300)) == source_image.getpixel((400, 300))
 
 
 def test_selected_chunk_cadastre_preview_renders_parcel_overlay():
@@ -123,9 +126,12 @@ def test_selected_chunk_cadastre_preview_renders_parcel_overlay():
     )
 
     assert rendered.startswith(b"\x89PNG")
+    source_image = PILImage.open(BytesIO(frame.image_bytes)).convert("RGB")
     rendered_image = PILImage.open(BytesIO(rendered)).convert("RGB")
+    centroid_x = _project_x(cadastre_parcels[0].geometry.centroid.longitude, chunk.bbox_min.longitude, 0.01, 800)
+    centroid_y = _project_y(cadastre_parcels[0].geometry.centroid.latitude, chunk.bbox_min.latitude, 0.01, 600)
     assert rendered_image.getpixel((30, 30)) != (163, 163, 163)
-    assert rendered_image.getpixel((300, 250)) != (163, 163, 163)
+    assert rendered_image.getpixel((centroid_x, centroid_y)) != source_image.getpixel((centroid_x, centroid_y))
 
 
 def test_parcel_display_label_prefers_lot_plan():

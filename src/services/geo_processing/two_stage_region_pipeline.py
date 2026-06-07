@@ -428,7 +428,7 @@ async def run_two_stage_region_pipeline(
 
         completed_uploads = await drive_queue.drain_completed()
         if completed_uploads:
-            await _sync_stage1_upload_results(
+            upload_errors = await _sync_stage1_upload_results(
                 upload_results=completed_uploads,
                 now_iso=now_iso,
                 job=job,
@@ -439,6 +439,8 @@ async def run_two_stage_region_pipeline(
                 stage1_candidate_rows_by_parcel=stage1_candidate_rows_by_parcel,
                 result_exporter=result_exporter,
             )
+            if upload_errors:
+                updated_job = _append_errors(updated_job, errors=upload_errors, now_iso=now_iso)
 
         remaining_stage2_slots = max(
             _MAX_STAGE2_CANDIDATES_PER_CHUNK - (stage2_selected_count + len(stage2_selected_parcel_ids_current_run)),
@@ -464,7 +466,12 @@ async def run_two_stage_region_pipeline(
                 },
             )
             try:
-                batch_stage2_results, batch_review_links, batch_annotated_links = await _run_stage2_candidate_batch(
+                (
+                    batch_stage2_results,
+                    batch_review_links,
+                    batch_annotated_links,
+                    batch_stage2_errors,
+                ) = await _run_stage2_candidate_batch(
                     job=job,
                     region_name=region_name,
                     parcels=parcels,
@@ -481,6 +488,8 @@ async def run_two_stage_region_pipeline(
                         stage2_selected_count + len(stage2_selected_parcel_ids_current_run) + len(batch_stage2_candidates),
                     ),
                 )
+                if batch_stage2_errors:
+                    updated_job = _append_errors(updated_job, errors=batch_stage2_errors, now_iso=now_iso)
             except Exception as exc:
                 failed_job = updated_job.model_copy(
                     update={
@@ -510,7 +519,7 @@ async def run_two_stage_region_pipeline(
                 ) from exc
             batch_upload_results = await drive_queue.wait_all()
             if batch_upload_results:
-                await _sync_stage1_upload_results(
+                upload_errors = await _sync_stage1_upload_results(
                     upload_results=batch_upload_results,
                     now_iso=now_iso,
                     job=job,
@@ -521,6 +530,8 @@ async def run_two_stage_region_pipeline(
                     stage1_candidate_rows_by_parcel=stage1_candidate_rows_by_parcel,
                     result_exporter=result_exporter,
                 )
+                if upload_errors:
+                    updated_job = _append_errors(updated_job, errors=upload_errors, now_iso=now_iso)
             stage2_results.extend(batch_stage2_results)
             batch_stage2_failed_count = max(len(batch_stage2_candidates) - len(batch_stage2_results), 0)
             detailed_review_links_by_parcel.update(batch_review_links)
@@ -644,7 +655,7 @@ async def run_two_stage_region_pipeline(
 
     remaining_uploads = await drive_queue.wait_all()
     if remaining_uploads:
-        await _sync_stage1_upload_results(
+        upload_errors = await _sync_stage1_upload_results(
             upload_results=remaining_uploads,
             now_iso=now_iso,
             job=job,
@@ -655,6 +666,8 @@ async def run_two_stage_region_pipeline(
             stage1_candidate_rows_by_parcel=stage1_candidate_rows_by_parcel,
             result_exporter=result_exporter,
         )
+        if upload_errors:
+            updated_job = _append_errors(updated_job, errors=upload_errors, now_iso=now_iso)
 
     stage1_candidate_results = sorted(
         best_stage1_by_parcel.values(),
@@ -780,11 +793,12 @@ async def _run_stage2_candidate_batch(
     scoring_config,
     start_index: int,
     total_stage2_reviews: int,
-) -> tuple[list[Stage2ReviewResult], dict[str, str], dict[str, str]]:
+) -> tuple[list[Stage2ReviewResult], dict[str, str], dict[str, str], list[TaskError]]:
     """Run Stage 2 review for one selected candidate batch."""
     stage2_results: list[Stage2ReviewResult] = []
     detailed_review_links_by_parcel: dict[str, str] = {}
     annotated_links_by_parcel: dict[str, str] = {}
+    stage2_errors: list[TaskError] = []
     for offset, candidate_result in enumerate(candidate_results, start=start_index):
         try:
             candidate_started_at = time.perf_counter()
@@ -892,7 +906,17 @@ async def _run_stage2_candidate_batch(
             )
             if _is_interface_mismatch_error(exc) or _is_non_recoverable_sheet_config_error(exc):
                 raise
-    return stage2_results, detailed_review_links_by_parcel, annotated_links_by_parcel
+            stage2_errors.append(
+                TaskError(
+                    code="stage2_candidate_failed",
+                    message=(
+                        f"Parcel {candidate_result.parcel_id} detailed review failed: {str(exc) or type(exc).__name__}"
+                    ),
+                    stage="stage2_detailed_review",
+                    recoverable=True,
+                )
+            )
+    return stage2_results, detailed_review_links_by_parcel, annotated_links_by_parcel, stage2_errors
 
 
 def _is_better_stage1_candidate(candidate: ScoringResult, existing: ScoringResult | None) -> bool:
@@ -949,6 +973,13 @@ def _append_error(
     )
 
 
+def _append_errors(job: ProcessingJob, *, errors: list[TaskError], now_iso: str) -> ProcessingJob:
+    """Append recoverable batch errors without losing previously recorded failures."""
+    if not errors:
+        return job
+    return job.model_copy(update={"errors": [*job.errors, *errors], "updated_at": now_iso})
+
+
 async def _sync_stage1_upload_results(
     *,
     upload_results: list[Stage1UploadResult],
@@ -960,13 +991,26 @@ async def _sync_stage1_upload_results(
     stage1_candidate_rows_by_number: dict[int, Stage1CandidateRow],
     stage1_candidate_rows_by_parcel: dict[str, Stage1CandidateRow],
     result_exporter: ResultExporterPort,
-) -> None:
+) -> list[TaskError]:
     """Backfill completed Stage 1 upload results into Sheets and local pipeline state."""
     rows_to_update: list[Stage1CandidateRow] = []
+    upload_errors: list[TaskError] = []
     for upload_result in upload_results:
         if upload_result.link is not None:
             for parcel_id in upload_result.parcel_ids:
                 screening_image_links_by_parcel[parcel_id] = upload_result.link
+        elif upload_result.error_message:
+            upload_errors.append(
+                TaskError(
+                    code="stage1_screening_image_upload_failed",
+                    message=(
+                        f"Fragment {upload_result.fragment_id} screening image upload failed for "
+                        f"{len(upload_result.parcel_ids)} parcel(s): {upload_result.error_message}"
+                    ),
+                    stage="stage1_screening",
+                    recoverable=True,
+                )
+            )
         for row_number in upload_result.row_numbers:
             if row_number <= 0:
                 continue
@@ -984,7 +1028,7 @@ async def _sync_stage1_upload_results(
                 )
             )
     if not rows_to_update:
-        return
+        return upload_errors
     await result_exporter.update_stage1_candidates(rows_to_update)
     for row in rows_to_update:
         stage1_candidate_rows_by_parcel[row.parcel_id] = row
@@ -1002,3 +1046,4 @@ async def _sync_stage1_upload_results(
                 "analysis_stage": "stage1_screening",
             },
         )
+    return upload_errors

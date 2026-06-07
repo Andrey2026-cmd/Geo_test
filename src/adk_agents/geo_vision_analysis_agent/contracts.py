@@ -15,8 +15,9 @@ class ImageZoneContract(StrictBaseModel):
 
     x: float = Field(ge=0)
     y: float = Field(ge=0)
-    width: float = Field(gt=0)
-    height: float = Field(gt=0)
+    # ADK schema generation currently rejects exclusiveMinimum for nested output fields.
+    width: float = Field(ge=0)
+    height: float = Field(ge=0)
 
 
 class VisionFindingContract(StrictBaseModel):

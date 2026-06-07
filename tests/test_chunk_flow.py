@@ -520,3 +520,90 @@ async def test_run_selected_chunks_marks_job_failed_for_deterministic_planner_er
     assert updated_chunk_map.chunks[0].status == "failed"
     assert repository.saved.chunks[0].status == "failed"
     assert object_storage.paths == []
+
+
+@pytest.mark.asyncio
+async def test_run_selected_chunks_continues_when_cadastre_preview_upload_fails(monkeypatch):
+    async def _failing_cadastre_preview(**_kwargs):
+        raise RuntimeError("403 Forbidden")
+
+    monkeypatch.setattr(
+        "src.services.geo_processing.chunk_flow.fetch_and_store_selected_chunk_cadastre_preview",
+        _failing_cadastre_preview,
+    )
+
+    imagery_provider = _FakeImageryProvider()
+    object_storage = _FakeObjectStorage()
+    repository = _FakeChunkMapRepository()
+    job = ProcessingJob(
+        job_id="job-1",
+        chat_id="chat-1",
+        status="queued",
+        raw_user_input="/new_task Nerang chunk 1",
+        requested_regions=["Nerang"],
+        selected_region_name="Nerang",
+        selected_region_id="LOC123",
+        created_at="2026-05-18T10:00:00+00:00",
+        updated_at="2026-05-18T10:00:00+00:00",
+    )
+    region = OfficialRegion(
+        region_id="LOC123",
+        official_name="Nerang",
+        state="QLD",
+        boundary=RegionBoundary(
+            geometry_type="polygon",
+            rings=[[
+                Coordinate(longitude=153.32, latitude=-28.00),
+                Coordinate(longitude=153.33, latitude=-28.00),
+                Coordinate(longitude=153.33, latitude=-28.01),
+            ]],
+            source_crs="EPSG:4326",
+        ),
+        source="test",
+    )
+    chunk_map = RegionChunkMap(
+        region_id="LOC123",
+        region_name="Nerang",
+        chunk_layout_version="chunk_layout_v1",
+        total_parcel_count=2,
+        chunk_count=1,
+        chunks=[
+            RegionChunk(
+                chunk_id="LOC123-chunk-001",
+                chunk_index=1,
+                region_id="LOC123",
+                region_name="Nerang",
+                parcel_ids=["parcel-1", "parcel-2"],
+                parcel_count=2,
+                bbox_min=Coordinate(longitude=153.32, latitude=-28.01),
+                bbox_max=Coordinate(longitude=153.33, latitude=-28.00),
+            )
+        ],
+    )
+
+    updated_job, updated_chunk_map = await run_selected_chunks(
+        job=job,
+        region=region,
+        parcels=[_parcel("parcel-1", 153.321, -28.001), _parcel("parcel-2", 153.325, -28.005)],
+        selected_chunk_ids=[1],
+        region_chunk_map_repository=repository,
+        chunk_map=chunk_map,
+        imagery_provider=imagery_provider,
+        image_annotator=_FakeImageAnnotator(),
+        object_storage=object_storage,
+        vision_analyzer=_FakeVisionAnalyzer(),
+        scoring_settings_provider=_FakeScoringSettingsProvider(),
+        result_export_settings_provider=_FakeResultExportSettingsProvider(),
+        result_exporter=_FakeResultExporter(),
+        task_repository=type("TaskRepo", (), {"save_job": staticmethod(lambda job: __import__("asyncio").sleep(0))})(),
+        now_iso="2026-05-18T10:00:00+00:00",
+    )
+
+    assert updated_job.status == "partial"
+    assert updated_job.source_image_fragment_id == "LOC123-chunk-001"
+    assert updated_job.source_image_link is None
+    assert updated_job.errors[-1].code == "selected_chunk_preview_upload_failed"
+    assert updated_job.errors[-1].recoverable is True
+    assert updated_chunk_map.chunks[0].status == "partial"
+    assert repository.saved.chunks[0].status == "partial"
+    assert any("/03_Stage1_Candidates/" in path for path in object_storage.paths)

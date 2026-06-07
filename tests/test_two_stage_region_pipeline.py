@@ -29,6 +29,14 @@ class _FakeObjectStorage:
         return f"https://drive.google.com/{path}"
 
 
+class _FailingObjectStorage:
+    def __init__(self, *, message: str = "drive upload timed out") -> None:
+        self.message = message
+
+    async def store_bytes(self, path: str, content: bytes, content_type: str) -> str:
+        raise RuntimeError(self.message)
+
+
 class _FakeImageAnnotator:
     async def annotate(self, frame, objects):
         return b"annotated-image-bytes"
@@ -460,6 +468,46 @@ async def test_two_stage_region_pipeline_does_not_mask_stage1_failure_as_no_cand
     assert progress_updates[0].batch_run_status == "stage1_failed"
     assert any(record.message == "WHOLE_CHUNK_BATCH_STAGE2_SKIPPED_STAGE1_FAILED" for record in caplog.records)
     assert not any(record.message == "WHOLE_CHUNK_BATCH_STAGE2_SKIPPED_NO_CANDIDATES" for record in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_two_stage_region_pipeline_marks_job_partial_when_stage1_upload_fails():
+    exporter = _FakeResultExporter()
+    job = ProcessingJob(
+        job_id="job-upload-failure",
+        chat_id="chat-1",
+        status="queued",
+        raw_user_input="/new_task Carrara",
+        requested_regions=["Carrara"],
+        selected_region_name="Carrara",
+        selected_region_id="LOC123",
+        created_at="2026-05-18T10:00:00+00:00",
+        updated_at="2026-05-18T10:00:00+00:00",
+    )
+
+    updated_job = await run_two_stage_region_pipeline(
+        job=job,
+        region_name="Carrara",
+        parcels=[_parcel("parcel-1", 153.36, -28.01)],
+        imagery_provider=_FakeImageryProvider(),
+        image_annotator=_FakeImageAnnotator(),
+        object_storage=_FailingObjectStorage(),
+        vision_analyzer=_FakeVisionAnalyzer(),
+        scoring_settings_provider=_FakeScoringSettingsProvider(),
+        result_export_settings_provider=_FakeResultExportSettingsProvider(),
+        result_exporter=exporter,
+        stage1_fragments=_stage1_fragments([_parcel("parcel-1", 153.36, -28.01)]),
+        now_iso="2026-05-18T10:00:00+00:00",
+    )
+
+    assert updated_job.status == "partial"
+    assert updated_job.batch_run_status == "partial"
+    assert updated_job.errors
+    assert updated_job.errors[-1].code == "stage1_screening_image_upload_failed"
+    assert "drive upload timed out" in updated_job.errors[-1].message
+    assert len(exporter.stage1_rows) == 1
+    assert exporter.stage1_rows[0].screening_image_status == "failed"
+    assert exporter.stage1_rows[0].screening_image_error == "drive upload timed out"
 
 
 @pytest.mark.asyncio

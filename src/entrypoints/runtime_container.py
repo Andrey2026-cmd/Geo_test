@@ -7,7 +7,6 @@ from src.entrypoints.runtime_adapter_factories import (
     build_geo_intake_agent,
     build_image_annotator,
     build_imagery_provider,
-    build_llm_service,
     build_messaging_channel,
     build_object_storage,
     build_parcel_provider,
@@ -55,7 +54,6 @@ class RuntimeContainer:
         self._scoring_settings_provider = None
         self._result_export_settings_provider = None
         self._result_exporter = None
-        self._llm_service = None
 
     def get_geo_ingress_orchestrator(self) -> GeoIngressOrchestrator:
         """Return the active Geo-AI ingress orchestrator."""
@@ -100,16 +98,10 @@ class RuntimeContainer:
             self._clock = build_clock()
         return self._clock
 
-    def get_llm_service(self):
-        """Return the shared LLM service."""
-        if self._llm_service is None:
-            self._llm_service = build_llm_service(settings=self.settings)
-        return self._llm_service
-
     def get_geo_intake_agent(self):
         """Return the active Geo intake agent."""
         if self._geo_intake_agent is None:
-            self._geo_intake_agent = build_geo_intake_agent(llm_service=self.get_llm_service())
+            self._geo_intake_agent = build_geo_intake_agent(settings=self.settings)
         return self._geo_intake_agent
 
     def get_region_resolver(self):
@@ -161,10 +153,9 @@ class RuntimeContainer:
         return self._vision_prompt_config_provider
 
     def get_vision_analyzer(self):
-        """Return the internal Geo vision analysis agent."""
+        """Return the external Geo vision analysis agent."""
         if self._vision_analyzer is None:
             self._vision_analyzer = build_vision_analyzer(
-                llm_service=self.get_llm_service(),
                 prompt_config_provider=self.get_vision_prompt_config_provider(),
                 settings=self.settings,
             )
@@ -173,10 +164,7 @@ class RuntimeContainer:
     def get_spatial_planning_agent(self):
         """Return the internal Geo spatial planning agent."""
         if self._spatial_planning_agent is None:
-            self._spatial_planning_agent = build_spatial_planning_agent(
-                llm_service=self.get_llm_service(),
-                settings=self.settings,
-            )
+            self._spatial_planning_agent = build_spatial_planning_agent(settings=self.settings)
         return self._spatial_planning_agent
 
     def get_scoring_settings_provider(self):

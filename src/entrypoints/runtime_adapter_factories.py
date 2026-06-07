@@ -6,6 +6,9 @@ from src.adapters.geo_data.chunk_map import PillowChunkMapRenderer
 from src.adapters.geo_data.qld_arcgis import QldArcgisParcelProvider, QldArcgisRegionResolver
 from src.adapters.imagery.queensland_imagery import QueenslandImageryProvider
 from src.adapters.messaging.telegram.telegram_messaging_adapter import TelegramMessagingAdapter
+from src.adapters.ai.geo_intake_service import HttpGeoIntakeAgentAdapter
+from src.adapters.ai.geo_spatial_planning_service import HttpGeoSpatialPlanningAgentAdapter
+from src.adapters.ai.geo_vision_analysis_service import HttpGeoVisionAnalysisAgentAdapter
 from src.adapters.spreadsheets.google_sheets import (
     GoogleSheetsResultExporter,
     GoogleSheetsResultExportSettingsProvider,
@@ -13,10 +16,6 @@ from src.adapters.spreadsheets.google_sheets import (
     GoogleSheetsVisionPromptConfigProvider,
 )
 from src.adapters.storage.google_drive import GoogleDriveObjectStorageAdapter
-from src.llm.llm_service import LLMService
-from src.runtime_agents.geo_intake_agent.llm_geo_intake_agent import LLMGeoIntakeAgent
-from src.runtime_agents.geo_spatial_planning_agent import LLMGeoSpatialPlanningAgent
-from src.runtime_agents.geo_vision_analysis_agent import LLMGeoVisionAnalysisAgent
 from src.services.runtime.system_clock import SystemClock
 
 
@@ -28,16 +27,9 @@ def build_messaging_channel():
 def build_clock():
     """Build the runtime clock adapter."""
     return SystemClock()
-
-
-def build_llm_service(*, settings):
-    """Build the shared LLM service."""
-    return LLMService(settings=settings)
-
-
-def build_geo_intake_agent(*, llm_service):
-    """Build the bounded runtime intake agent adapter."""
-    return LLMGeoIntakeAgent(llm_service=llm_service)
+def build_geo_intake_agent(*, settings):
+    """Build the external geo intake agent adapter."""
+    return HttpGeoIntakeAgentAdapter(settings=settings)
 
 
 def build_region_resolver(*, settings):
@@ -75,22 +67,17 @@ def build_vision_prompt_config_provider(*, settings):
     return GoogleSheetsVisionPromptConfigProvider(settings=settings)
 
 
-def build_vision_analyzer(*, llm_service, prompt_config_provider, settings):
-    """Build the runtime vision analysis agent adapter."""
-    return LLMGeoVisionAnalysisAgent(
-        llm_service=llm_service,
+def build_vision_analyzer(*, prompt_config_provider, settings):
+    """Build the external runtime vision analysis agent adapter."""
+    return HttpGeoVisionAnalysisAgentAdapter(
+        settings=settings,
         prompt_config_provider=prompt_config_provider,
-        min_interval_seconds=getattr(settings, "vision_analysis_min_interval_seconds", 1.0),
-        request_timeout_seconds=getattr(settings, "vision_analysis_timeout_seconds", 60),
     )
 
 
-def build_spatial_planning_agent(*, llm_service, settings):
-    """Build the runtime Geo spatial planning agent adapter."""
-    return LLMGeoSpatialPlanningAgent(
-        llm_service=llm_service,
-        request_timeout_seconds=getattr(settings, "vision_analysis_timeout_seconds", 90),
-    )
+def build_spatial_planning_agent(*, settings):
+    """Build the external geo spatial planning agent adapter."""
+    return HttpGeoSpatialPlanningAgentAdapter(settings=settings)
 
 
 def build_scoring_settings_provider(*, settings):

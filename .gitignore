@@ -2,11 +2,14 @@
 .env
 .env.*
 !.env.example
+.env.backup.*
 .idea/
+.playwright-mcp/
 __pycache__/
 *.pyc
 service-account.json
 *.log
+tmp_*
 
 # Frontend/package artifacts
 node_modules/
@@ -33,5 +36,10 @@ docs/secret.txt
 # caches
 __pycache__/
 .pytest_cache/
+
+# local document review artifacts
+docs/pdf/previews/
+docs/pdf/*_page_*.png
+docs/superpowers/
 
 src/agents/.adk/

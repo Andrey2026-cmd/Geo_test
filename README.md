@@ -33,9 +33,8 @@ The codebase follows a backend-owned ports-and-adapters model:
 - `src/entrypoints` receives HTTP, Telegram webhook, and Pub/Sub traffic.
 - `src/use_cases` contains application logic for intake, chunk planning, fragment planning, imagery, scoring, export, and status messaging.
 - `src/domain` contains typed business models and ports.
-- `src/adapters` integrates Telegram, ArcGIS, Queensland imagery, Google Sheets, Google Drive, Firestore, and LLM providers.
-- `src/runtime_agents` is the backend-facing adapter layer that invokes bounded AI agents.
-- `src/adk_agents` is the separate agent contour and the source of truth for agent identity, contracts, and prompt ownership.
+- `src/adapters` integrates Telegram, ArcGIS, Queensland imagery, Google Sheets, Google Drive, Firestore, and external bounded agent services.
+- `src/adk_agents` is the separate agent contour and the source of truth for agent identity, contracts, prompt ownership, and standalone agent service runtimes.
 - `src/services` contains orchestration and runtime infrastructure helpers.
 
 ## Canonical Documentation
@@ -69,8 +68,6 @@ Top-level source contours:
 - `src/adapters` - external system integrations.
 - `src/domain` - business models and ports.
 - `src/entrypoints` - FastAPI and Pub/Sub boundaries.
-- `src/llm` - provider-neutral LLM transport and task contracts.
-- `src/runtime_agents` - backend-facing LLM agent adapters.
 - `src/services` - orchestration and runtime services.
 - `src/use_cases` - application logic.
 - `src/utils` - logging utilities.
@@ -82,11 +79,18 @@ Runtime configuration is loaded from environment variables through `src/settings
 Important operational configuration areas:
 - Telegram token and webhook settings
 - GCP project and Pub/Sub settings
-- Vertex AI project, location, and model settings
+- external bounded agent service URLs and audiences
 - Google Sheets spreadsheet ID
 - Google Drive output folder ID
 - QLD ArcGIS and imagery endpoints
 - result export language fallback
+
+Bounded agents are deployed as separate Cloud Run services:
+- `geo-intake-agent`
+- `geo-spatial-planning-agent`
+- `geo-vision-analysis-agent`
+
+The backend no longer executes embedded bounded agent logic. It invokes those services through authenticated internal HTTP adapters.
 
 Customer-facing export language is now operationally controlled through the Google Sheets `SystemSettings` tab, with backend fallback to `RESULT_EXPORT_LANGUAGE`.
 

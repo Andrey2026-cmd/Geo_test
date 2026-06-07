@@ -214,7 +214,7 @@ def _draw_chunk_bounds(
     draw.rounded_rectangle(
         [left, top, right, bottom],
         radius=10,
-        fill=(37, 99, 235, 18),
+        fill=(37, 99, 235, 0),
         outline=(37, 99, 235, 235),
         width=5,
     )

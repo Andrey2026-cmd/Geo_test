@@ -93,6 +93,48 @@ def test_load_settings_gemini_structured_requires_vertex_project(monkeypatch):
     assert "VERTEX_PROJECT" in str(exc.value)
 
 
+def test_load_settings_external_agent_mode_does_not_require_vertex_project(monkeypatch):
+    _set_minimal_valid_vertex_env(monkeypatch)
+    monkeypatch.setenv("LLM_PROVIDER", "gemini_structured")
+    monkeypatch.delenv("VERTEX_PROJECT", raising=False)
+    monkeypatch.setenv("GEO_INTAKE_AGENT_SERVICE_URL", "https://intake.run.app")
+    monkeypatch.setenv("GEO_SPATIAL_PLANNING_AGENT_SERVICE_URL", "https://planning.run.app")
+    monkeypatch.setenv("GEO_VISION_ANALYSIS_AGENT_SERVICE_URL", "https://vision.run.app")
+
+    settings = load_settings()
+
+    assert settings.geo_intake_agent_service_url == "https://intake.run.app"
+
+
+def test_load_settings_drive_folder_requires_google_oauth_refresh_credentials(monkeypatch):
+    _set_minimal_valid_vertex_env(monkeypatch)
+    monkeypatch.setenv("GOOGLE_DRIVE_FOLDER_ID", "drive-folder-id")
+    monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GOOGLE_OAUTH_CLIENT_SECRET", raising=False)
+    monkeypatch.delenv("GOOGLE_OAUTH_REFRESH_TOKEN", raising=False)
+
+    with pytest.raises(ValueError) as exc:
+        load_settings()
+
+    assert "GOOGLE_OAUTH_CLIENT_ID" in str(exc.value)
+    assert "GOOGLE_OAUTH_CLIENT_SECRET" in str(exc.value)
+    assert "GOOGLE_OAUTH_REFRESH_TOKEN" in str(exc.value)
+
+
+def test_load_settings_accepts_google_drive_folder_id_alias(monkeypatch):
+    _set_minimal_valid_vertex_env(monkeypatch)
+    monkeypatch.setenv("GOOGLE_DRIVE_FOLDER_ID", "drive-folder-id")
+    monkeypatch.delenv("GOOGLE_DRIVE_OUTPUT_FOLDER_ID", raising=False)
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "client-id")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "client-secret")
+    monkeypatch.setenv("GOOGLE_OAUTH_REFRESH_TOKEN", "refresh-token")
+
+    settings = load_settings()
+
+    assert settings.google_drive_folder_id == "drive-folder-id"
+    assert settings.google_drive_output_folder_id is None
+
+
 def test_load_settings_sets_httpx_warning_in_prod(monkeypatch):
     _set_minimal_valid_vertex_env(monkeypatch)
     monkeypatch.setenv("ENVIRONMENT", "prod")

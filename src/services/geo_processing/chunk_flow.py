@@ -149,6 +149,24 @@ def build_chunk_selection_job(
     )
 
 
+def _append_preview_upload_error(
+    job: ProcessingJob,
+    *,
+    chunk_id: str,
+    message: str,
+    now_iso: str,
+) -> ProcessingJob:
+    """Record a recoverable selected-chunk preview artifact failure."""
+    return append_job_error(
+        job,
+        code="selected_chunk_preview_upload_failed",
+        message=f"{chunk_id}: {message}",
+        stage="artifact_export",
+        recoverable=True,
+        now_iso=now_iso,
+    )
+
+
 async def run_selected_chunks(
     *,
     job: ProcessingJob,
@@ -210,23 +228,43 @@ async def run_selected_chunks(
         )
         try:
             batch_progress_callback = progress_callback or task_repository.save_job
+            error_count_before = len(updated_job.errors)
             raw_chunk_frame = await fetch_fragment_frame(fragment=chunk_fragment, imagery_provider=imagery_provider)
-            cadastre_preview_frame, cadastre_preview_link = await fetch_and_store_selected_chunk_cadastre_preview(
-                job_id=job.job_id,
-                fragment=chunk_fragment,
-                chunk=chunk,
-                parcels=chunk_parcels,
-                imagery_provider=imagery_provider,
-                object_storage=object_storage,
-                frame=raw_chunk_frame,
-            )
+            try:
+                cadastre_preview_frame, cadastre_preview_link = await fetch_and_store_selected_chunk_cadastre_preview(
+                    job_id=job.job_id,
+                    fragment=chunk_fragment,
+                    chunk=chunk,
+                    parcels=chunk_parcels,
+                    imagery_provider=imagery_provider,
+                    object_storage=object_storage,
+                    frame=raw_chunk_frame,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.exception(
+                    "SELECTED_CHUNK_LOT_PLAN_PREVIEW_FAILED",
+                    extra={
+                        "job_id": job.job_id,
+                        "chunk_id": chunk.chunk_id,
+                        "chunk_index": chunk.chunk_index,
+                        "parcel_count": len(chunk_parcels),
+                        "error": str(exc),
+                    },
+                )
+                cadastre_preview_frame = raw_chunk_frame
+                cadastre_preview_link = None
+                updated_job = _append_preview_upload_error(
+                    updated_job,
+                    chunk_id=chunk.chunk_id,
+                    message=str(exc),
+                    now_iso=now_iso,
+                )
             stage1_fragments = build_stage1_fragments(
                 scope_id=chunk.chunk_id,
                 parcels=chunk_parcels,
                 job_id=job.job_id,
                 chunk_id=chunk.chunk_id,
             )
-            error_count_before = len(updated_job.errors)
             resume_batch_index = None
             if resume_failed_batch and job.failed_batch_index is not None and chunk.status == "failed":
                 resume_batch_index = job.failed_batch_index

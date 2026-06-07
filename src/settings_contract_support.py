@@ -91,8 +91,40 @@ def validate_runtime_settings(settings) -> None:
     """Run fail-fast cross-field validation for loaded settings."""
     missing: list[str] = []
 
-    if settings.llm_provider in {"vertex", "gemini_structured"} and not settings.vertex_project:
+    external_agent_service_urls = [
+        str(getattr(settings, "geo_intake_agent_service_url", None) or "").strip(),
+        str(getattr(settings, "geo_spatial_planning_agent_service_url", None) or "").strip(),
+        str(getattr(settings, "geo_vision_analysis_agent_service_url", None) or "").strip(),
+    ]
+    if any(external_agent_service_urls):
+        if not external_agent_service_urls[0]:
+            missing.append("GEO_INTAKE_AGENT_SERVICE_URL (required when external bounded agent services are enabled)")
+        if not external_agent_service_urls[1]:
+            missing.append(
+                "GEO_SPATIAL_PLANNING_AGENT_SERVICE_URL (required when external bounded agent services are enabled)"
+            )
+        if not external_agent_service_urls[2]:
+            missing.append(
+                "GEO_VISION_ANALYSIS_AGENT_SERVICE_URL (required when external bounded agent services are enabled)"
+            )
+    elif settings.llm_provider in {"vertex", "gemini_structured"} and not settings.vertex_project:
         missing.append("VERTEX_PROJECT (required when LLM_PROVIDER is vertex or gemini_structured)")
+
+    drive_folder_id = str(
+        getattr(settings, "google_drive_folder_id", None)
+        or getattr(settings, "google_drive_output_folder_id", None)
+        or ""
+    ).strip()
+    chunk_map_folder_id = str(getattr(settings, "google_drive_chunk_map_folder_id", None) or "").strip()
+    if drive_folder_id or chunk_map_folder_id:
+        if not str(getattr(settings, "google_oauth_client_id", None) or "").strip():
+            missing.append("GOOGLE_OAUTH_CLIENT_ID (required for Google Drive OAuth upload)")
+        if not str(getattr(settings, "google_oauth_client_secret", None) or "").strip():
+            missing.append("GOOGLE_OAUTH_CLIENT_SECRET (required for Google Drive OAuth upload)")
+        if not str(getattr(settings, "google_oauth_refresh_token", None) or "").strip():
+            missing.append("GOOGLE_OAUTH_REFRESH_TOKEN (required for Google Drive OAuth upload)")
+        if not drive_folder_id:
+            missing.append("GOOGLE_DRIVE_FOLDER_ID (required for Google Drive OAuth upload)")
 
     if settings.processing_lease_renew_interval_seconds >= settings.processing_lease_duration_seconds:
         missing.append("PROCESSING_LEASE_RENEW_INTERVAL_SECONDS must be lower than PROCESSING_LEASE_DURATION_SECONDS")

@@ -63,6 +63,46 @@ class Settings(BaseSettings):
     pubsub_topic_id: Optional[str] = None
     pubsub_push_service_account_email: Optional[str] = None
     pubsub_push_audience: Optional[str] = None
+    geo_intake_agent_service_url: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_INTAKE_AGENT_SERVICE_URL"),
+    )
+    geo_spatial_planning_agent_service_url: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_SPATIAL_PLANNING_AGENT_SERVICE_URL"),
+    )
+    geo_vision_analysis_agent_service_url: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_VISION_ANALYSIS_AGENT_SERVICE_URL"),
+    )
+    geo_intake_agent_audience: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_INTAKE_AGENT_AUDIENCE"),
+    )
+    geo_spatial_planning_agent_audience: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_SPATIAL_PLANNING_AGENT_AUDIENCE"),
+    )
+    geo_vision_analysis_agent_audience: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_VISION_ANALYSIS_AGENT_AUDIENCE"),
+    )
+    geo_vision_callback_audience: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_VISION_CALLBACK_AUDIENCE"),
+    )
+    geo_vision_agent_caller_service_accounts: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GEO_VISION_AGENT_CALLER_SERVICE_ACCOUNTS"),
+    )
+    geo_agent_request_timeout_seconds: int = Field(
+        default=60,
+        validation_alias=AliasChoices("GEO_AGENT_REQUEST_TIMEOUT_SECONDS"),
+    )
+    geo_agent_max_retries: int = Field(
+        default=1,
+        validation_alias=AliasChoices("GEO_AGENT_MAX_RETRIES"),
+    )
 
     admin_chat_ids: list[int] = Field(default_factory=list)
     public_status_endpoints_enabled: bool = Field(
@@ -106,6 +146,10 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("GOOGLE_SHEETS_SPREADSHEET_ID"),
     )
+    google_drive_folder_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GOOGLE_DRIVE_FOLDER_ID", "GOOGLE_DRIVE_OUTPUT_FOLDER_ID"),
+    )
     google_drive_output_folder_id: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("GOOGLE_DRIVE_OUTPUT_FOLDER_ID"),
@@ -113,6 +157,18 @@ class Settings(BaseSettings):
     google_drive_chunk_map_folder_id: Optional[str] = Field(
         default=None,
         validation_alias=AliasChoices("GOOGLE_DRIVE_CHUNK_MAP_FOLDER_ID"),
+    )
+    google_oauth_client_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GOOGLE_OAUTH_CLIENT_ID"),
+    )
+    google_oauth_client_secret: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GOOGLE_OAUTH_CLIENT_SECRET"),
+    )
+    google_oauth_refresh_token: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("GOOGLE_OAUTH_REFRESH_TOKEN"),
     )
     result_export_language: str = Field(
         default="ru",
@@ -165,13 +221,25 @@ class Settings(BaseSettings):
         "pubsub_topic_id",
         "pubsub_push_service_account_email",
         "pubsub_push_audience",
+        "geo_intake_agent_service_url",
+        "geo_spatial_planning_agent_service_url",
+        "geo_vision_analysis_agent_service_url",
+        "geo_intake_agent_audience",
+        "geo_spatial_planning_agent_audience",
+        "geo_vision_analysis_agent_audience",
+        "geo_vision_callback_audience",
+        "geo_vision_agent_caller_service_accounts",
         "status_endpoint_token",
         "llm_model",
         "vertex_project",
         "vertex_location",
+        "google_drive_folder_id",
         "google_sheets_spreadsheet_id",
         "google_drive_output_folder_id",
         "google_drive_chunk_map_folder_id",
+        "google_oauth_client_id",
+        "google_oauth_client_secret",
+        "google_oauth_refresh_token",
         "result_export_language",
         "qld_arcgis_base_url",
         "qld_region_layer_id",
@@ -242,6 +310,8 @@ class Settings(BaseSettings):
         "ingress_global_safety_cap_max_events",
         "vision_prompt_cache_ttl_seconds",
         "vision_analysis_timeout_seconds",
+        "geo_agent_request_timeout_seconds",
+        "geo_agent_max_retries",
     )
     @classmethod
     def _validate_positive_rate_limits(cls, value: int) -> int:

@@ -1,22 +1,25 @@
 """Google Drive object storage adapter."""
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import PurePosixPath
 
-import google.auth
-from google.auth.transport.requests import Request
 import httpx
 
 from src.domain.contracts.geo_ports import ObjectStoragePort
 
-_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
+_TOKEN_URL = "https://oauth2.googleapis.com/token"
 _UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true"
 _FILES_URL = "https://www.googleapis.com/drive/v3/files?supportsAllDrives=true"
 _FILE_URL = "https://www.googleapis.com/drive/v3/files/{file_id}"
 _MEDIA_UPDATE_URL = "https://www.googleapis.com/upload/drive/v3/files/{file_id}?uploadType=media&supportsAllDrives=true"
 _FOLDER_MIME_TYPE = "application/vnd.google-apps.folder"
+_MAX_UPLOAD_ATTEMPTS = 3
+_UPLOAD_RETRY_DELAY_S = 0.5
 
 
 class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
@@ -32,11 +35,11 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
         if not base_folder_id:
             raise ValueError("Google Drive output folder id is not configured")
 
-        token = self._load_access_token()
         boundary = f"===============codex-{uuid.uuid4().hex}"
         file_name = self._build_file_name(path)
 
         async with httpx.AsyncClient(timeout=self._timeout_s) as client:
+            token = await self._load_access_token(client=client)
             folder_id = await self._ensure_parent_folder(
                 client=client,
                 token=token,
@@ -50,25 +53,16 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
                 file_name=file_name,
             )
             if existing_file_id:
-                response = await client.patch(
-                    _MEDIA_UPDATE_URL.format(file_id=existing_file_id),
-                    content=content,
-                    headers={
-                        "Authorization": f"Bearer {token}",
-                        "Content-Type": content_type,
-                    },
+                payload = await self._retry_drive_write(
+                    operation_name="update",
+                    write_operation=lambda: self._update_existing_file(
+                        client=client,
+                        token=token,
+                        existing_file_id=existing_file_id,
+                        content=content,
+                        content_type=content_type,
+                    ),
                 )
-                response.raise_for_status()
-                metadata_response = await client.get(
-                    _FILE_URL.format(file_id=existing_file_id),
-                    params={
-                        "supportsAllDrives": True,
-                        "fields": "id,webViewLink",
-                    },
-                    headers={"Authorization": f"Bearer {token}"},
-                )
-                metadata_response.raise_for_status()
-                payload = metadata_response.json()
                 return str(payload.get("webViewLink") or f"https://drive.google.com/file/d/{existing_file_id}/view")
 
             metadata = {"name": file_name, "parents": [folder_id]}
@@ -78,21 +72,91 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
                 content=content,
                 content_type=content_type,
             )
-            response = await client.post(
-                _UPLOAD_URL,
-                content=body,
-                headers={
-                    "Authorization": f"Bearer {token}",
-                    "Content-Type": f'multipart/related; boundary="{boundary}"',
-                },
+            payload = await self._retry_drive_write(
+                operation_name="upload",
+                write_operation=lambda: self._create_new_file(
+                    client=client,
+                    token=token,
+                    body=body,
+                    boundary=boundary,
+                ),
             )
-            response.raise_for_status()
-            payload = response.json()
 
         file_id = str(payload.get("id") or "").strip()
         if not file_id:
             raise ValueError("Google Drive upload response is missing file id")
         return str(payload.get("webViewLink") or f"https://drive.google.com/file/d/{file_id}/view")
+
+    async def _retry_drive_write(
+        self,
+        *,
+        operation_name: str,
+        write_operation: Callable[[], Awaitable[dict]],
+    ) -> dict:
+        last_error: Exception | None = None
+        for attempt in range(1, _MAX_UPLOAD_ATTEMPTS + 1):
+            try:
+                return await write_operation()
+            except Exception as exc:
+                last_error = exc
+                if not self._is_retryable_drive_error(exc) or attempt >= _MAX_UPLOAD_ATTEMPTS:
+                    raise RuntimeError(
+                        f"Google Drive {operation_name} failed after {attempt} attempts: "
+                        f"{self._describe_drive_exception(exc)}"
+                    ) from exc
+                await asyncio.sleep(_UPLOAD_RETRY_DELAY_S * attempt)
+        raise RuntimeError(
+            f"Google Drive {operation_name} failed after {_MAX_UPLOAD_ATTEMPTS} attempts: "
+            f"{self._describe_drive_exception(last_error)}"
+        )
+
+    async def _update_existing_file(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        token: str,
+        existing_file_id: str,
+        content: bytes,
+        content_type: str,
+    ) -> dict:
+        response = await client.patch(
+            _MEDIA_UPDATE_URL.format(file_id=existing_file_id),
+            content=content,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": content_type,
+            },
+        )
+        response.raise_for_status()
+        metadata_response = await client.get(
+            _FILE_URL.format(file_id=existing_file_id),
+            params={
+                "supportsAllDrives": True,
+                "fields": "id,webViewLink",
+            },
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        metadata_response.raise_for_status()
+        return metadata_response.json()
+
+    async def _create_new_file(
+        self,
+        *,
+        client: httpx.AsyncClient,
+        token: str,
+        body: bytes,
+        boundary: str,
+    ) -> dict:
+        response = await client.post(
+            _UPLOAD_URL,
+            content=body,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": f'multipart/related; boundary="{boundary}"',
+            },
+        )
+        response.raise_for_status()
+        return response.json()
 
     async def _find_existing_file(
         self,
@@ -195,7 +259,11 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
             dedicated = str(getattr(self._settings, "google_drive_chunk_map_folder_id", "") or "").strip()
             if dedicated:
                 return dedicated
-        return str(self._settings.google_drive_output_folder_id or "").strip()
+        return str(
+            getattr(self._settings, "google_drive_folder_id", None)
+            or getattr(self._settings, "google_drive_output_folder_id", None)
+            or ""
+        ).strip()
 
     @staticmethod
     def _shared_drive_list_params(**extra: object) -> dict[str, object]:
@@ -226,11 +294,47 @@ class GoogleDriveObjectStorageAdapter(ObjectStoragePort):
         suffix = f"\r\n--{boundary}--".encode("utf-8")
         return prefix + content + suffix
 
-    @staticmethod
-    def _load_access_token() -> str:
-        credentials, _project_id = google.auth.default(scopes=[_DRIVE_SCOPE])
-        credentials.refresh(Request())
-        token = str(credentials.token or "").strip()
+    async def _load_access_token(self, *, client: httpx.AsyncClient) -> str:
+        client_id = str(getattr(self._settings, "google_oauth_client_id", None) or "").strip()
+        client_secret = str(getattr(self._settings, "google_oauth_client_secret", None) or "").strip()
+        refresh_token = str(getattr(self._settings, "google_oauth_refresh_token", None) or "").strip()
+        if not client_id or not client_secret or not refresh_token:
+            raise ValueError("Google Drive OAuth credentials are not fully configured")
+        response = await client.post(
+            _TOKEN_URL,
+            data={
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "refresh_token": refresh_token,
+                "grant_type": "refresh_token",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        token = str(payload.get("access_token") or "").strip()
         if not token:
-            raise ValueError("Google Drive credentials refresh did not return an access token")
+            raise ValueError("Google Drive OAuth refresh did not return an access token")
         return token
+
+    @staticmethod
+    def _is_retryable_drive_error(exc: Exception) -> bool:
+        if isinstance(exc, (httpx.TimeoutException, httpx.NetworkError)):
+            return True
+        if isinstance(exc, httpx.HTTPStatusError):
+            return exc.response.status_code >= 500 or exc.response.status_code == 429
+        return False
+
+    @staticmethod
+    def _describe_drive_exception(exc: Exception | None) -> str:
+        if exc is None:
+            return "unknown error"
+        if isinstance(exc, httpx.HTTPStatusError):
+            response = exc.response
+            body = response.text.strip()
+            body_suffix = f" body={body}" if body else ""
+            return f"{type(exc).__name__}: status={response.status_code}{body_suffix}"
+        message = str(exc).strip()
+        if message:
+            return f"{type(exc).__name__}: {message}"
+        return type(exc).__name__

@@ -38,6 +38,11 @@ For the detailed breakdown, see [PROJECT_WORK_REPORT.md](PROJECT_WORK_REPORT.md)
 - AI spatial planning remains scoped only to the selected chunk's internal preview/review helpers, not to whole-chunk splitting.
 - Stage 1 and Stage 2 run only inside the selected review scope.
 - AI vision, scoring, Drive upload, and Google Sheets export are implemented.
+- Bounded agents are now separated from the backend runtime:
+  - backend = orchestrator only
+  - `geo-intake-agent` = separate agent service
+  - `geo-spatial-planning-agent` = separate agent service
+  - `geo-vision-analysis-agent` = separate agent service
 - Customer-facing Google Sheets export is split by review mode:
   - `whole_chunk -> ChunkReview`
   - `ai_fragment -> FragmentReview`
@@ -108,14 +113,14 @@ For the detailed breakdown, see [PROJECT_WORK_REPORT.md](PROJECT_WORK_REPORT.md)
 
 ### Still open
 
-- Final demo smoke-check on the exact customer scenario.
-- Minor UX copy polishing if needed after live demo.
-- Final handoff packaging and documentation cleanup.
+- Live 4-service Cloud Run rollout using the new separate-agent topology.
+- Final customer-environment smoke-check on the exact production scenario.
+- Final handoff packaging polish on the remaining long-form reference docs.
 
 ### Next session order
 
-1. Run targeted backend tests on the deployed revision.
-2. Smoke-check one live chunk flow.
-3. Verify chunk map generation and selected-chunk execution.
-4. Inspect vision analysis behavior after the caching and backoff changes.
-5. Check Drive and Sheets for duplicate or missing artifacts.
+1. Deploy backend and the three bounded agent services to Cloud Run.
+2. Bind final internal audiences and service-account caller policies.
+3. Smoke-check one live Telegram chunk flow end to end.
+4. Verify Drive and Sheets artifact integrity on the new 4-service runtime.
+5. Refresh remaining long-form reference docs if client delivery requires them.

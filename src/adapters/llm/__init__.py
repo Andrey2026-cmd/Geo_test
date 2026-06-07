@@ -1,1 +1,0 @@
-"""LLM-facing payload adapters."""
